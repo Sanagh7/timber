@@ -16,7 +16,7 @@ export const useDivisions = () => {
   const { data, loading, error, refetch } = useQuery(ALL_DIVISIONS_QUERY);
 
   return {
-    divisions: data?.divisions || [],
+    divisions: data?.allDivisions || [],
     loading,
     error,
     refetch

@@ -16,7 +16,7 @@ export const useBranches = () => {
   const { data, loading, error, refetch } = useQuery(ALL_BRANCHES_QUERY);
 
   return {
-    branches: data?.branches || [],
+    branches: data?.allBranches || [],
     loading,
     error,
     refetch

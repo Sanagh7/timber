@@ -365,7 +365,7 @@ export const ALL_DIVISIONS_QUERY = gql`
 
 export const ALL_SUBDIVISIONS_QUERY = gql`
   query AllSubdivisions {
-    subdivisions {
+    allSubdivisions {
       subdivisionId
       name
       divisionId
@@ -488,7 +488,7 @@ export const DELETE_SUBDIVISION_MUTATION = gql`
 // Branch Queries & Mutations
 export const ALL_BRANCHES_QUERY = gql`
   query AllBranches {
-    branches {
+    allBranches {
       branchId
       name
       createdAt

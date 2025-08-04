@@ -228,7 +228,7 @@ export default function LeadsPage() {
     }));
     
     setLeads(transformedLeads);
-  }, [leadsData, userLeadsData, selectedType]);
+  }, [leadsData?.leads, userLeadsData?.leadsByUser, selectedType]);
 
   // Process branch options from GraphQL data
   const branchOptions = React.useMemo(() => {

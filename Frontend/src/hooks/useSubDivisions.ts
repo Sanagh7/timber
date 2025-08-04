@@ -22,7 +22,7 @@ export const useSubDivisions = () => {
   const { data, loading, error, refetch } = useQuery(ALL_SUBDIVISIONS_QUERY);
 
   return {
-    subdivisions: data?.subdivisions || [],
+    subdivisions: data?.allSubdivisions || [],
     loading,
     error,
     refetch
