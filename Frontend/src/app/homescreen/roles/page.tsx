@@ -1,95 +1,87 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Button from '@/components/Button';
 import Card from '@/components/Card';
 import Input from '@/components/Input';
 import Table from '@/components/Table';
 import { PlusIcon, PencilIcon, TrashIcon } from "@heroicons/react/24/outline";
-import { fetchRoles, createRole, deleteRole, updateRole } from '@/api/roles';
-import type { Role } from '@/api/roles';
+import { useRoles, useCreateRole, useUpdateRole, useDeleteRole, type Role } from '@/hooks/useRoles';
 import { toast } from 'react-hot-toast';
 import { searchAndFilterItems, SEARCH_CONFIGS } from '@/utils/searchUtils';
 
 export default function RolesPage() {
-  const [roles, setRoles] = useState<Role[]>([]);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [editingRole, setEditingRole] = useState<Role | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
 
-  // Load roles from API
-  const loadRoles = async () => {
-    try {
-      console.log('Loading roles from API...');
-      const rolesData = await fetchRoles();
-      console.log('Roles loaded:', rolesData);
-      setRoles(rolesData);
-    } catch (error) {
-      console.error('Error loading roles:', error);
-      toast.error('Error loading roles');
-      // Do not fall back to mock data or empty array
-    }
-  };
+  const { roles, loading, error } = useRoles();
+  const { createRole, loading: createLoading } = useCreateRole();
+  const { updateRole, loading: updateLoading } = useUpdateRole();
+  const { deleteRole, loading: deleteLoading } = useDeleteRole();
 
-  useEffect(() => {
-    loadRoles();
-  }, []);
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-yellow-50 to-orange-100 p-6">
+        <div className="flex items-center justify-center h-64">
+          <div className="text-lg">Loading roles...</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-yellow-50 to-orange-100 p-6">
+        <div className="flex items-center justify-center h-64">
+          <div className="text-red-600">Error loading roles: {error.message}</div>
+        </div>
+      </div>
+    );
+  }
 
   const columns = [
-    { key: 'role_name', label: 'Role Name' },
-    { key: 'created_at', label: 'Created' },
+    { key: 'roleName', label: 'Role Name' },
+    { key: 'createdAt', label: 'Created' },
     { key: 'actions', label: 'Actions' }
   ];
 
   const filteredRoles = searchAndFilterItems(
     roles as unknown as Record<string, unknown>[],
     searchTerm,
-    SEARCH_CONFIGS.roles.searchFields as (keyof Role)[],
+    ['roleName'] as (keyof Role)[],
     {}
   );
 
   const handleCreateRole = async (formData: { name: string }) => {
     try {
-      await createRole(formData);
-      await loadRoles();
+      await createRole({ roleName: formData.name });
       setShowCreateForm(false);
       toast.success("Role created successfully");
     } catch (error) {
-      // Try to extract backend message
-      let message = "Failed to create role";
-      if (error instanceof Error && error.message && error.message.includes("{")) {
-        try {
-          const errObj = JSON.parse(error.message.split(" - ")[1]);
-          if (errObj && errObj.message) {
-            message = errObj.message;
-          }
-        } catch {}
-      }
-      toast.error(message);
       console.error("Error creating role:", error);
+      toast.error("Failed to create role");
     }
   };
 
   const handleUpdateRole = async (formData: { name: string }) => {
     if (!editingRole) return;
     try {
-      await updateRole(editingRole.role_id, formData.name);
-      await loadRoles();
+      await updateRole(editingRole.roleId, { roleName: formData.name });
       setEditingRole(null);
       toast.success("Role updated successfully");
     } catch (error) {
-      toast.error("Failed to update role");
       console.error("Error updating role:", error);
+      toast.error("Failed to update role");
     }
   };
 
   const handleDeleteRole = async (roleId: number) => {
     try {
       await deleteRole(roleId);
-      await loadRoles();
-      console.log('Role deleted successfully');
+      toast.success("Role deleted successfully");
     } catch (error) {
       console.error('Error deleting role:', error);
-      await loadRoles();
+      toast.error("Failed to delete role");
     }
   };
 
@@ -99,6 +91,7 @@ export default function RolesPage() {
         variant="secondary"
         onClick={() => setEditingRole(role)}
         className="p-1"
+        disabled={updateLoading}
       >
         <PencilIcon className="w-4 h-4" />
       </Button>
@@ -198,7 +191,7 @@ export default function RolesPage() {
                    <Input
                      label="Role Name"
                      name="name"
-                     defaultValue={editingRole?.role_name ?? ''}
+                     defaultValue={editingRole?.roleName ?? ''}
                     required
                     placeholder="Enter role name"
                   />

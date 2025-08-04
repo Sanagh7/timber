@@ -1,33 +1,27 @@
 "use client";
 
-
 import { useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
 import Button from '@/components/Button';
 import Input from '@/components/Input';
-import { login } from '@/api/auth';
+import { useAuth } from '@/hooks/useAuth';
 
 export default function Login() {
   const router = useRouter();
+  const { login, isAuthenticated, loading: authLoading } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
-  const [isClient, setIsClient] = useState(false); // Used in conditional rendering to prevent hydration mismatch
+  const [isClient, setIsClient] = useState(false);
 
   // Check if user is already logged in
   useEffect(() => {
     setIsClient(true);
-    if (typeof window !== 'undefined') {
-      const token = localStorage.getItem('token');
-      if (token) {
-        router.replace('/homescreen');
-      } else {
-        setIsCheckingAuth(false);
-      }
+    if (isAuthenticated) {
+      router.replace('/homescreen');
     }
-  }, [router]);
+  }, [isAuthenticated, router]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -37,44 +31,13 @@ export default function Login() {
     }
     setError("");
     setLoading(true);
+    
     try {
-      const data = await login(email, password);
-      console.log('🔍 Debug - Login API response:', data);
-      console.log('🔍 Debug - Data type:', typeof data);
-      console.log('🔍 Debug - Data keys:', Object.keys(data || {}));
-      console.log('🔍 Debug - Role from API:', data?.role);
-      console.log('🔍 Debug - Token from API:', data?.token ? 'Present' : 'Missing');
-      console.log('🔍 Debug - User ID from API:', data?.user_id);
-      
-      if (data?.token) {
-        localStorage.setItem("token", data.token);
-        
-        // Handle different possible role field names and locations
-        const role = data.data?.role || data.role || data.user_role || data.role_name || data.role_id;
-        console.log('🔍 Debug - Final role value to store:', role);
-        localStorage.setItem("role", role);
-        
-        if (data.data?.user_id || data.user_id) {
-          localStorage.setItem("user_id", (data.data?.user_id || data.user_id).toString());
-        }
-        
-        // Store user name from the response
-        const userName = data.data?.full_name || data.data?.name || data.data?.username || data.full_name || data.name || data.username || 'User';
-        localStorage.setItem("userName", userName);
-        
-        console.log('🔍 Debug - User name stored:', userName);
-        
-        console.log('🔍 Debug - Stored in localStorage:');
-        console.log('  - token:', localStorage.getItem('token') ? 'Present' : 'Missing');
-        console.log('  - role:', localStorage.getItem('role'));
-        console.log('  - user_id:', localStorage.getItem('user_id'));
-        
-        // Set token in cookie for middleware (expires in 7 days)
-        document.cookie = `token=${data.token}; path=/; max-age=${60 * 60 * 24 * 7}`;
+      const success = await login(email, password);
+      if (success) {
         router.push("/homescreen");
       } else {
-        console.log('🔍 Debug - No token in response, showing error');
-        setError("Invalid response from server.");
+        setError("Login failed. Please check your credentials.");
       }
     } catch (err) {
       console.error("Login error:", err);
@@ -84,8 +47,8 @@ export default function Login() {
     }
   }
 
-  // Show loading while checking authentication (only on client)
-  if (!isClient || isCheckingAuth) {
+  // Show loading while checking authentication
+  if (!isClient || authLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-yellow-200 via-orange-100 to-yellow-50">
         <div className="flex flex-col items-center gap-4">

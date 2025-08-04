@@ -5,7 +5,7 @@ import Select from '@/components/Select';
 import { XMarkIcon } from "@heroicons/react/24/outline";
 import { MinusIcon, PlusIcon } from "@heroicons/react/24/outline";
 import { toast } from "react-toastify";
-import { BranchService, Branch } from '@/api/branches';
+import { useBranches } from '@/hooks/useBranches';
 
 export type LeadForm = {
   lead_id?: number;
@@ -48,6 +48,9 @@ type AddLeadModalProps = {
 };
 
 const AddLeadPanel: React.FC<AddLeadModalProps> = ({ open, onClose, onAddLead, users, divisions, subdivisions, initialValues }) => {
+  // Use GraphQL hook for branches
+  const { branches } = useBranches();
+
   const defaultForm: LeadForm & { before_visit_notes?: string; after_visit_notes?: string } = {
     name: "",
     contact: "",
@@ -98,16 +101,14 @@ const AddLeadPanel: React.FC<AddLeadModalProps> = ({ open, onClose, onAddLead, u
   ];
 
   useEffect(() => {
-    async function fetchBranches() {
-      try {
-        const branches: Branch[] = await BranchService.getAllBranches();
-        setBranchOptions(branches.map(branch => ({ value: branch.branch_id?.toString() || branch.name, label: branch.name })));
-      } catch {
-        setBranchOptions([]);
-      }
-    }
-    fetchBranches();
-  }, []);
+    // Convert GraphQL branches to options format
+    setBranchOptions(
+      branches.map(branch => ({ 
+        value: branch.branchId.toString(), 
+        label: branch.branchName 
+      }))
+    );
+  }, [branches]);
 
   function handleChange(e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) {
     const name = e.target.name;

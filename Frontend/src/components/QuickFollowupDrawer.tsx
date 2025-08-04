@@ -18,9 +18,8 @@ import Drawer from '@/components/Drawer';
 import Input from '@/components/Input';
 import Select from '@/components/Select';
 import Avatar from '@/components/Avatar';
-import { getUsers } from '@/api/users';
-import { updateFollowup, rescheduleFollowup } from '@/api/followups';
-import { Followup } from '@/api/followups';
+import { useUsers } from '@/hooks/useUsers';
+import { useUpdateFollowup, useRescheduleFollowup, type Followup } from '@/hooks/useFollowups';
 import AddLeadPanel, { LeadForm } from './AddLeadPanel';
 import RescheduleFollowupModal from './RescheduleFollowupModal';
 

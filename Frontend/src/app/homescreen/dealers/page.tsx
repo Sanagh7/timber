@@ -1,120 +1,49 @@
 "use client";
 
-import { useState, useEffect, useCallback, ChangeEvent, FormEvent } from "react";
+import { useState, ChangeEvent, FormEvent } from "react";
 import Button from '@/components/Button';
 import Card from '@/components/Card';
 import Input from '@/components/Input';
 import Table from '@/components/Table';
 import { PlusIcon, PencilIcon } from "@heroicons/react/24/outline";
 import { toast } from 'react-toastify';
-import { DealerService } from '@/api/dealers';
 import Modal from '@/components/Modal';
 import { searchAndFilterItems, SEARCH_CONFIGS } from '@/utils/searchUtils';
-
-interface Dealer {
-  [key: string]: unknown;
-  dealer_id: string;
-  name: string;
-  email: string;
-  contact: string;
-  address: string;
-  city: string;
-  landmark: string;
-  state: string;
-  pincode: string;
-  country: string;
-  status: 'active' | 'inactive';
-  createdAt?: string;
-}
+import { useDealers, useCreateDealer, useUpdateDealer, useDeleteDealer, type Dealer } from '@/hooks/useDealers';
 
 export default function DealerPage() {
-  const [dealers, setDealers] = useState<Dealer[]>([]);
+  const { dealers, loading, error, refetch } = useDealers();
+  const [createDealer] = useCreateDealer();
+  const [updateDealer] = useUpdateDealer();
+  const [deleteDealer] = useDeleteDealer();
+  
   const [showModal, setShowModal] = useState(false);
   const [editingDealer, setEditingDealer] = useState<Dealer | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
-  const [form, setForm] = useState<Dealer>({
-    dealer_id: '',
-    name: '',
+  const [form, setForm] = useState<Partial<Dealer>>({
+    dealerName: '',
     email: '',
     contact: '',
     address: '',
-    city: '',
-    landmark: '',
-    state: '',
-    pincode: '',
-    country: '',
     status: 'active',
   });
   const [showAllColumns, setShowAllColumns] = useState(false);
   const [dealerToDelete, setDealerToDelete] = useState<Dealer | null>(null);
 
-  const fetchDealers = useCallback(async () => {
-    try {
-      const res = await DealerService.getAll(); // returns data (array)
-      if (Array.isArray(res)) {
-        setDealers(res.map((dealer) => ({
-          ...dealer,
-          dealer_id: String(dealer.dealer_id ?? ''),
-          name: dealer.name ?? '',
-          email: dealer.email ?? '',
-          contact: dealer.contact ?? '',
-          address: dealer.address ?? '',
-          city: dealer.city ?? '',
-          landmark: dealer.landmark ?? '',
-          state: dealer.state ?? '',
-          pincode: dealer.pincode ?? '',
-          country: dealer.country ?? '',
-          status: dealer.status ?? 'active',
-          createdAt: dealer.createdAt ?? '',
-        })));
-      } else if (res && typeof res === 'object' && 'data' in res && Array.isArray((res as { data: Dealer[] }).data)) {
-        setDealers((res as { data: Dealer[] }).data.map((dealer) => ({
-          ...dealer,
-          dealer_id: String(dealer.dealer_id ?? ''),
-          name: dealer.name ?? '',
-          email: dealer.email ?? '',
-          contact: dealer.contact ?? '',
-          address: dealer.address ?? '',
-          city: dealer.city ?? '',
-          landmark: dealer.landmark ?? '',
-          state: dealer.state ?? '',
-          pincode: dealer.pincode ?? '',
-          country: dealer.country ?? '',
-          status: dealer.status ?? 'active',
-          createdAt: dealer.createdAt ?? '',
-        })));
-      } else {
-        setDealers([]);
-      }
-    } catch {
-      toast.error('Failed to fetch dealers');
-    }
-  }, []);
-  
-
-  useEffect(() => {
-    fetchDealers();
-  }, [fetchDealers]);
-
   const mainColumns = [
-    { key: 'dealer_id', label: 'Dealer ID' },
-    { key: 'name', label: 'Name' },
+    { key: 'dealerId', label: 'Dealer ID' },
+    { key: 'dealerName', label: 'Name' },
     { key: 'email', label: 'Email' },
     { key: 'contact', label: 'Contact' },
     { key: 'actions', label: 'Actions' },
   ];
 
   const allColumns = [
-    { key: 'dealer_id', label: 'Dealer ID' },
-    { key: 'name', label: 'Name' },
+    { key: 'dealerId', label: 'Dealer ID' },
+    { key: 'dealerName', label: 'Name' },
     { key: 'email', label: 'Email' },
     { key: 'contact', label: 'Contact' },
     { key: 'address', label: 'Address' },
-    { key: 'city', label: 'City' },
-    { key: 'landmark', label: 'Landmark' },
-    { key: 'state', label: 'State' },
-    { key: 'pincode', label: 'Pincode' },
-    { key: 'country', label: 'Country' },
     { key: 'status', label: 'Status' },
     { key: 'actions', label: 'Actions' },
   ];
@@ -122,23 +51,17 @@ export default function DealerPage() {
   const filteredDealers = searchAndFilterItems(
     dealers,
     searchTerm,
-    SEARCH_CONFIGS.dealers.searchFields as (keyof Dealer)[],
+    SEARCH_CONFIGS.dealers?.searchFields as (keyof Dealer)[] || ['dealerName', 'email', 'contact'],
     {}
   );
 
   const handleOpenCreate = () => {
     setEditingDealer(null);
     setForm({
-      dealer_id: '',
-      name: '',
+      dealerName: '',
       email: '',
       contact: '',
       address: '',
-      city: '',
-      landmark: '',
-      state: '',
-      pincode: '',
-      country: '',
       status: 'active',
     });
     setShowModal(true);
@@ -146,21 +69,7 @@ export default function DealerPage() {
 
   const handleOpenEdit = (dealer: Dealer) => {
     setEditingDealer(dealer);
-    setForm({
-      ...dealer,
-      dealer_id: String(dealer.dealer_id ?? ''),
-      name: dealer.name ?? '',
-      email: dealer.email ?? '',
-      contact: dealer.contact ?? '',
-      address: dealer.address ?? '',
-      city: dealer.city ?? '',
-      landmark: dealer.landmark ?? '',
-      state: dealer.state ?? '',
-      pincode: dealer.pincode ?? '',
-      country: dealer.country ?? '',
-      status: dealer.status ?? 'active',
-      createdAt: dealer.createdAt ?? '',
-    });
+    setForm(dealer);
     setShowModal(true);
   };
 
@@ -171,36 +80,26 @@ export default function DealerPage() {
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    // Remove dealer_id required check for creation
-    if (!editingDealer && form.dealer_id && form.dealer_id.trim() !== '') {
-      // If editing, dealer_id is required, but not for creation
-      // (No check needed for creation)
-    }
-    // Check for duplicate dealer_id on creation (skip if auto-generated)
-    // if (!editingDealer && dealers.some(d => String(d.dealer_id) === String(form.dealer_id))) {
-    //   toast.error('Dealer ID already exists. Please use a unique Dealer ID.');
-    //   return;
-    // }
+    
     try {
       if (editingDealer) {
-        await DealerService.update(String(form.dealer_id).trim(), { ...form, dealer_id: String(form.dealer_id).trim() });
+        await updateDealer({
+          variables: {
+            dealerId: editingDealer.dealerId,
+            input: form
+          }
+        });
         toast.success('Dealer updated successfully');
-        setShowModal(false);
-        fetchDealers();
       } else {
-        const { dealer_id: _dealer_id, ...payload } = form; // eslint-disable-line @typescript-eslint/no-unused-vars
-        console.log('Creating dealer with payload:', payload);
-        try {
-          await DealerService.create(payload);
-          toast.success('Dealer created successfully');
-          setShowModal(false);
-          fetchDealers();
-        } catch (err: unknown) {
-          console.error('Dealer creation error:', err);
-          toast.error('Failed to create dealer. ' + (err instanceof Error ? err.message : ''));
-        }
+        await createDealer({
+          variables: {
+            input: form
+          }
+        });
+        toast.success('Dealer created successfully');
       }
-    } catch {
+      setShowModal(false);
+    } catch (err) {
       toast.error('Failed to save dealer');
     }
   };
@@ -211,47 +110,16 @@ export default function DealerPage() {
 
   const confirmDeleteDealer = async () => {
     if (!dealerToDelete) return;
-    console.log('Deleting dealer with dealer_id:', dealerToDelete.dealer_id);
-    if (!dealerToDelete.dealer_id) {
-      toast.error('Dealer ID is missing. Cannot delete.');
-      setDealerToDelete(null);
-      return;
-    }
+    
     try {
-      await DealerService.delete(String(dealerToDelete.dealer_id));
-      toast.success('Dealer deleted successfully');
-      fetchDealers();
-    } catch (err: unknown) {
-      console.error('Delete dealer error:', err);
-      let errorMsg = 'Failed to delete dealer';
-      
-      // Type guard for error with response property
-      if (err && typeof err === 'object' && 'response' in err) {
-        const errorWithResponse = err as { response?: { data?: unknown } };
-        if (errorWithResponse.response?.data) {
-          console.log('Backend error data:', errorWithResponse.response.data);
-          
-          if (typeof errorWithResponse.response.data === 'object' && errorWithResponse.response.data && 'message' in errorWithResponse.response.data) {
-            errorMsg = String((errorWithResponse.response.data as { message: unknown }).message);
-          } else if (typeof errorWithResponse.response.data === 'string') {
-            try {
-              const parsed = JSON.parse(errorWithResponse.response.data);
-              if (parsed.message) errorMsg = parsed.message;
-            } catch {
-              errorMsg = errorWithResponse.response.data;
-            }
-          } else {
-            errorMsg = JSON.stringify(errorWithResponse.response.data);
-          }
+      await deleteDealer({
+        variables: {
+          dealerId: dealerToDelete.dealerId
         }
-      } else if (err && typeof err === 'object' && 'message' in err) {
-        errorMsg = String((err as { message: unknown }).message);
-      }
-      
-      toast.error(errorMsg);
-      // Delay modal close to ensure toast is visible
-      setTimeout(() => setDealerToDelete(null), 2000);
-      return;
+      });
+      toast.success('Dealer deleted successfully');
+    } catch (err) {
+      toast.error('Failed to delete dealer');
     }
     setDealerToDelete(null);
   };
@@ -278,6 +146,9 @@ export default function DealerPage() {
       </Button>
     </div>
   );
+
+  if (loading) return <div>Loading...</div>;
+  if (error) return <div>Error: {error.message}</div>;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-yellow-200 via-orange-100 to-yellow-50 p-8">
@@ -322,11 +193,12 @@ export default function DealerPage() {
             </Button>
           </div>
         </Card>
+
         {/* Delete Confirmation Modal */}
         {dealerToDelete && (
           <Modal open={true} onClose={cancelDeleteDealer} title="Confirm Delete">
             <div className="flex flex-col gap-4">
-              <span className="text-black">Are you sure you want to delete dealer <b>{dealerToDelete.name}</b>?</span>
+              <span className="text-black">Are you sure you want to delete dealer <b>{dealerToDelete.dealerName}</b>?</span>
               <div className="flex gap-4 justify-end">
                 <Button variant="danger" onClick={confirmDeleteDealer}>OK</Button>
                 <Button variant="secondary" onClick={cancelDeleteDealer}>No</Button>
@@ -343,25 +215,49 @@ export default function DealerPage() {
                 {editingDealer ? 'Edit Dealer' : 'Create New Dealer'}
               </h2>
               <form onSubmit={handleSubmit} className="space-y-4">
-                <Input label="Name" name="name" value={form.name} onChange={handleChange} required placeholder="Enter name" className="placeholder-black text-black border-black" />
-                <Input label="Email" name="email" type="email" value={form.email} onChange={handleChange} required placeholder="Enter email address" className="placeholder-black text-black border-black" />
-                <Input label="Contact" name="contact" value={form.contact} onChange={handleChange} required placeholder="Enter contact number" className="placeholder-black text-black border-black" />
-                <Input label="Address" name="address" value={form.address} onChange={handleChange} required placeholder="Enter address" className="placeholder-black text-black border-black" />
-                <Input label="City" name="city" value={form.city} onChange={handleChange} required placeholder="Enter city" className="placeholder-black text-black border-black" />
-                <Input label="Landmark" name="landmark" value={form.landmark} onChange={handleChange} placeholder="Enter landmark" className="placeholder-black text-black border-black" />
-                <Input label="State" name="state" value={form.state} onChange={handleChange} required placeholder="Enter state" className="placeholder-black text-black border-black" />
-                <Input label="Pincode" name="pincode" value={form.pincode} onChange={handleChange} required placeholder="Enter pincode" className="placeholder-black text-black border-black" />
-                <Input label="Country" name="country" value={form.country} onChange={handleChange} required placeholder="Enter country" className="placeholder-black text-black border-black" />
+                <Input 
+                  label="Name" 
+                  name="dealerName" 
+                  value={form.dealerName || ''} 
+                  onChange={handleChange} 
+                  required 
+                  placeholder="Enter name" 
+                />
+                <Input 
+                  label="Email" 
+                  name="email" 
+                  type="email" 
+                  value={form.email || ''} 
+                  onChange={handleChange} 
+                  required 
+                  placeholder="Enter email address" 
+                />
+                <Input 
+                  label="Contact" 
+                  name="contact" 
+                  value={form.contact || ''} 
+                  onChange={handleChange} 
+                  required 
+                  placeholder="Enter contact number" 
+                />
+                <Input 
+                  label="Address" 
+                  name="address" 
+                  value={form.address || ''} 
+                  onChange={handleChange} 
+                  required 
+                  placeholder="Enter address" 
+                />
                 <div>
                   <label className="block font-medium mb-1 text-black">Status</label>
                   <select
                     name="status"
-                    value={form.status}
+                    value={form.status || 'active'}
                     onChange={handleChange}
-                    className="w-full border border-black rounded px-3 py-2 text-black bg-white placeholder-black focus:ring-2 focus:ring-yellow-300"
+                    className="w-full border border-black rounded px-3 py-2 text-black bg-white focus:ring-2 focus:ring-yellow-300"
                   >
-                    <option value="inactive">Inactive</option>
                     <option value="active">Active</option>
+                    <option value="inactive">Inactive</option>
                   </select>
                 </div>
                 <div className="flex gap-3 pt-6">

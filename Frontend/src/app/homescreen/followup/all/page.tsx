@@ -8,19 +8,71 @@ import Table from '@/components/Table';
 import QuickFollowupDrawer from '@/components/QuickFollowupDrawer';
 import FollowupTypeDropdown from '@/components/FollowupTypeDropdown';
 import ExpandableData from '@/components/ExpandableData';
-import { fetchFollowups, refreshFollowupData, Followup } from '@/api/followups';
 import { searchAndFilterItems, SEARCH_CONFIGS } from '@/utils/searchUtils';
+import { useAuth } from '@/hooks/useAuth';
+import { useUserFollowups, type Followup as GraphQLFollowup } from '@/hooks/useFollowups';
+import { type Followup as RestFollowup } from '@/api/followups';
 
 // Type for a followup row in the table (flattened followup + lead info)
-type FollowupTableRow = Followup & { lead_id: number; lead_name: string };
-type FollowupRow = Followup | FollowupTableRow;
+type FollowupTableRow = RestFollowup & { lead_id: number; lead_name: string };
+type FollowupRow = RestFollowup | FollowupTableRow;
+
+// Type conversion function from GraphQL to REST format
+const convertGraphQLToRestFollowup = (gqlFollowup: GraphQLFollowup): RestFollowup => {
+  return {
+    id: gqlFollowup.followupId,
+    followup_id: gqlFollowup.followupId,
+    lead_id: gqlFollowup.leadId,
+    followup_date: gqlFollowup.followupDate,
+    followup_remarks: gqlFollowup.followupRemarks || '',
+    followup_type: gqlFollowup.followupType,
+    notes: gqlFollowup.notes || '',
+    status: gqlFollowup.status,
+    created_at: gqlFollowup.createdAt || new Date().toISOString(),
+    // Add lead information if available
+    name: gqlFollowup.lead?.name || '',
+    contact: gqlFollowup.lead?.contact || '',
+    email: gqlFollowup.lead?.email || '',
+  } as RestFollowup;
+};
 
 export default function AllFollowupsPage() {
+  const { user } = useAuth();
+  const userId = user?.userId || 0;
+  
+  // Use GraphQL hook for all followups
+  const { followups: graphqlFollowups, loading, error: hookError, refetch } = useUserFollowups(userId);
+  
   const [search, setSearch] = useState("");
-  const [leads, setLeads] = useState<FollowupRow[]>([]);
-  const [selectedLead, setSelectedLead] = useState<FollowupRow | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [selectedLead, setSelectedLead] = useState<RestFollowup | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [selectedType, setSelectedType] = useState('all');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  // Convert GraphQL followups to REST format and add lead information
+  const allLeads: FollowupTableRow[] = graphqlFollowups.map((followup: GraphQLFollowup) => {
+    const restFollowup = convertGraphQLToRestFollowup(followup);
+    return {
+      ...restFollowup,
+      lead_name: followup.lead?.name || 'Unknown Lead',
+      contact: followup.lead?.contact || 'N/A'
+    };
+  });
+
+  // Filter by selected type
+  const leads = allLeads.filter(lead => {
+    if (selectedType === 'all') return true;
+    return lead.followup_type === selectedType || lead.status === selectedType;
+  });
+
+  // Set error from GraphQL hook
+  useEffect(() => {
+    if (hookError) {
+      setError(hookError.message || 'Failed to load followups');
+    } else {
+      setError(null);
+    }
+  }, [hookError]);
 
   // Apply search and filtering to the leads data
   const filteredLeads = searchAndFilterItems(
@@ -30,62 +82,12 @@ export default function AllFollowupsPage() {
     {}
   );
 
-  const loadFollowups = useCallback(async () => {
-    try {
-      setLoading(true);
-      console.log('Loading all followups...');
-      
-      const raw = await fetchFollowups();
-      console.log('Raw followup data:', raw);
-      
-      // Handle different data structures
-      let data: FollowupRow[] = [];
-      
-      if (Array.isArray(raw)) {
-        // If it's a direct array of followups
-        data = raw.map((followup: Followup) => ({
-          ...followup,
-          lead_name: (followup as Followup & { name?: string }).name || `Lead ${followup.lead_id}`,
-          name: (followup as Followup & { name?: string }).name || `Lead ${followup.lead_id}`,
-        }));
-      } else {
-        // If it's an object with data property
-        const response = raw as { data?: Followup[]; followups?: Followup[] };
-        const followupsArray = response.data || response.followups || [];
-        data = followupsArray.map((followup: Followup) => ({
-          ...followup,
-          lead_name: (followup as Followup & { name?: string }).name || `Lead ${followup.lead_id}`,
-          name: (followup as Followup & { name?: string }).name || `Lead ${followup.lead_id}`,
-        }));
-      }
-      
-      console.log('Processed followups:', data);
-      setLeads(data);
-    } catch (error) {
-      console.error('Error loading followups:', error);
-      setLeads([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    // Clear cached data on page load to ensure fresh data
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem("followups");
-    }
-    loadFollowups();
-  }, [loadFollowups]);
-
-  const [drawerOpen, setDrawerOpen] = useState(false);
-
   const handleRefresh = async () => {
-    console.log('Manual refresh triggered');
-    // Clear cached data and reload
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem("followups");
+    try {
+      await refetch();
+    } catch (error) {
+      console.error('Error refreshing all followups:', error);
     }
-    await loadFollowups();
   };
 
   const columns = [

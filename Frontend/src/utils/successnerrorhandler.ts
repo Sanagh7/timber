@@ -2,7 +2,7 @@ import { toast } from 'react-hot-toast';
 
 type ResponseType = {
   success: boolean;
-  data: any;
+  data: unknown;
   message: string | null;
 };
 
@@ -11,7 +11,7 @@ type ResponseType = {
  */
 export function handleApiResponse(
   response: ResponseType,
-  onSuccess?: (data: any) => void,
+  onSuccess?: (data: unknown) => void,
   onError?: (message: string) => void
 ) {
   if (response.success) {

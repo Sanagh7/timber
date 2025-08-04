@@ -1,39 +1,29 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { PlusIcon } from "@heroicons/react/24/outline";
 import React from "react";
 import Button from '@/components/Button';
 import Input from '@/components/Input';
 import Card from '@/components/Card';
 import Table from '@/components/Table';
-import { fetchLeads, type Lead } from '@/api/leads';
+import { useLeads, transformLeadData, type Lead } from '@/hooks/useLeads';
 import { format } from 'date-fns';
 
+// Import Column interface for proper typing
+interface Column<T> {
+  key: keyof T;
+  label: string;
+  render?: (value: T[keyof T], row: T) => React.ReactNode;
+}
+
 export default function LeadsPage() {
-  const [leads, setLeads] = useState<Lead[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // Use GraphQL hook instead of REST API
+  const { data, loading, error } = useLeads();
+  const leads = data?.leads?.edges ? transformLeadData(data.leads.edges) : [];
+  
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const leadsPerPage = 4;
-
-  useEffect(() => {
-    const loadLeads = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const leadsData = await fetchLeads();
-        setLeads(leadsData);
-      } catch (err) {
-        console.error("Error fetching leads:", err);
-        setError("Failed to load leads. Check your connection.");
-        setLeads([]);
-      } finally {
-        setLoading(false);
-      }
-    };
-    loadLeads();
-  }, []);
 
   const filteredLeads = leads.filter(l => {
     const searchLower = search.toLowerCase();
@@ -51,22 +41,22 @@ export default function LeadsPage() {
   function handleImport() { alert('Importing leads...'); }
   function handleAddLead() { alert('Add Lead modal would open.'); }
 
-  const columns = [
+  const columns: Column<Record<string, unknown>>[] = [
     { key: 'name', label: 'Name' },
     {
-      key: 'lead_type', label: 'Category', render: (val: string) =>
-        <span className="px-2 py-1 rounded-full text-xs bg-yellow-100 text-yellow-800">{val}</span>
+      key: 'lead_type', label: 'Category', render: (val: unknown) =>
+        <span className="px-2 py-1 rounded-full text-xs bg-yellow-100 text-yellow-800">{String(val)}</span>
     },
     { key: 'contact', label: 'Mobile' },
     { key: 'email', label: 'Email' },
     {
-      key: 'source', label: 'Source', render: (val: string) =>
-        <span className="text-sm text-yellow-700 font-medium">{val}</span>
+      key: 'source', label: 'Source', render: (val: unknown) =>
+        <span className="text-sm text-yellow-700 font-medium">{String(val)}</span>
     },
     { key: 'assign_to', label: 'Owner' },
     {
-      key: 'created_at', label: 'Date', render: (val: string) =>
-        <span className="text-sm text-gray-500">{format(new Date(val), 'dd MMM yyyy')}</span>
+      key: 'created_at', label: 'Date', render: (val: unknown) =>
+        <span className="text-sm text-gray-500">{val ? format(new Date(String(val)), 'dd MMM yyyy') : ''}</span>
     },
   ];
 
@@ -98,18 +88,28 @@ export default function LeadsPage() {
         </div>
 
         {/* Error State */}
-        {error && <div className="mb-4 text-red-600 bg-red-100 p-3 rounded">{error}</div>}
+        {error && <div className="mb-4 text-red-600 bg-red-100 p-3 rounded">{error.message}</div>}
+
+        {/* Loading State */}
+        {loading && (
+          <Card className="text-center py-12">
+            <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-yellow-600"></div>
+            <p className="mt-2 text-gray-600">Loading leads...</p>
+          </Card>
+        )}
 
         {/* Table */}
-        <Card className="overflow-x-auto rounded-xl border border-yellow-100">
-          <Table
-            columns={columns as any} // Type assertion to bypass type error
-            data={paginatedLeads}
-            actions={() => (
-              <Button variant="secondary" className="text-blue-600 hover:underline">View</Button>
-            )}
-          />
-        </Card>
+        {!loading && (
+          <Card className="overflow-x-auto rounded-xl border border-yellow-100">
+            <Table
+              columns={columns}
+              data={paginatedLeads as unknown as Record<string, unknown>[]}
+              actions={() => (
+                <Button variant="secondary" className="text-blue-600 hover:underline">View</Button>
+              )}
+            />
+          </Card>
+        )}
 
         {/* Pagination */}
         <div className="flex justify-between items-center mt-6 px-2 text-sm text-yellow-800">

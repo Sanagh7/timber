@@ -1,135 +1,238 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Button from '@/components/Button';
 import Card from '@/components/Card';
 import Input from '@/components/Input';
 import Table from '@/components/Table';
 import { PlusIcon, PencilIcon, TrashIcon } from "@heroicons/react/24/outline";
-import { BranchService, Branch } from '@/api/branches';
+import { useBranches, useCreateBranch, useUpdateBranch, useDeleteBranch, type Branch } from '@/hooks/useBranches';
 import { toast } from 'react-toastify';
 
 export default function BranchesPage() {
-  const [branches, setBranches] = useState<Branch[]>([]);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [editingBranch, setEditingBranch] = useState<Branch | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
 
-  useEffect(() => {
-    loadBranches();
-  }, []);
+  // GraphQL hooks
+  const { branches, loading, error } = useBranches();
+  const { createBranch, loading: createLoading } = useCreateBranch();
+  const { updateBranch, loading: updateLoading } = useUpdateBranch();
+  const { deleteBranch, loading: deleteLoading } = useDeleteBranch();
 
-  const loadBranches = async () => {
-    try {
-      const data = await BranchService.getAllBranches();
-      setBranches(Array.isArray(data) ? data : []);
-    } catch {
-      toast.error('Failed to load branches');
-      setBranches([]);
-    }
-  };
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-yellow-50 to-orange-100 p-6">
+        <div className="flex items-center justify-center h-64">
+          <div className="text-lg">Loading branches...</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-yellow-50 to-orange-100 p-6">
+        <div className="flex items-center justify-center h-64">
+          <div className="text-red-600">Error loading branches: {error.message}</div>
+        </div>
+      </div>
+    );
+  }
 
   const columns = [
-    { key: 'name', label: 'Branch Name' },
+    { key: 'branchName', label: 'Branch Name' },
     { key: 'location', label: 'Location' },
     { key: 'manager', label: 'Manager' },
     { key: 'createdAt', label: 'Created' },
     { key: 'actions', label: 'Actions' }
   ];
 
-  const filteredBranches = branches.filter(branch =>
-    (branch.name?.toLowerCase() || '').includes(searchTerm.toLowerCase())
+  const filteredBranches = branches.filter(branch => 
+    branch.branchName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (branch.location && branch.location.toLowerCase().includes(searchTerm.toLowerCase()))
   );
 
   const handleCreateBranch = async (formData: { name: string; location?: string; manager?: string }) => {
     try {
-      await BranchService.createBranch(formData);
-      await loadBranches();
+      await createBranch({ 
+        branchName: formData.name,
+        location: formData.location,
+        manager: formData.manager 
+      });
       setShowCreateForm(false);
-      toast.success('Branch created successfully!');
-    } catch {
-      toast.error('Failed to create branch');
+      toast.success("Branch created successfully");
+    } catch (error) {
+      console.error("Error creating branch:", error);
+      toast.error("Failed to create branch");
     }
   };
 
-  const handleUpdateBranch = async (branchId: string, formData: { name: string; location?: string; manager?: string }) => {
+  const handleUpdateBranch = async (formData: { name: string; location?: string; manager?: string }) => {
+    if (!editingBranch) return;
     try {
-      await BranchService.updateBranch(branchId, formData);
-      await loadBranches();
+      await updateBranch(editingBranch.branchId, { 
+        branchName: formData.name,
+        location: formData.location,
+        manager: formData.manager 
+      });
       setEditingBranch(null);
-      toast.success('Branch updated successfully!');
-    } catch {
-      toast.error('Failed to update branch');
+      toast.success("Branch updated successfully");
+    } catch (error) {
+      console.error("Error updating branch:", error);
+      toast.error("Failed to update branch");
     }
   };
 
-  const handleDeleteBranch = async (branchId: string) => {
-    if (!window.confirm('Are you sure you want to delete this branch?')) return;
+  const handleDeleteBranch = async (branchId: number) => {
     try {
-      await BranchService.deleteBranch(branchId);
-      await loadBranches();
-      toast.success('Branch deleted successfully!');
-    } catch {
-      toast.error('Failed to delete branch');
+      await deleteBranch(branchId);
+      toast.success("Branch deleted successfully");
+    } catch (error) {
+      console.error('Error deleting branch:', error);
+      toast.error("Failed to delete branch");
     }
   };
+
+  const renderActions = (branch: Branch) => (
+    <div className="flex gap-2">
+      <Button
+        variant="secondary"
+        onClick={() => setEditingBranch(branch)}
+        className="p-1"
+        disabled={updateLoading}
+      >
+        <PencilIcon className="w-4 h-4" />
+      </Button>
+      <Button
+        variant="danger"
+        onClick={() => handleDeleteBranch(branch.branchId)}
+        className="p-1"
+        disabled={deleteLoading}
+      >
+        <TrashIcon className="w-4 h-4" />
+      </Button>
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-yellow-200 via-orange-100 to-yellow-50 p-8">
-      <div className="flex items-center gap-4 mb-8">
-        <h1 className="text-4xl font-extrabold text-yellow-900 tracking-tight drop-shadow-sm">Branches</h1>
-        <Button className="flex items-center gap-2 px-5 py-2 rounded-full shadow-lg border border-yellow-200 hover:scale-105 transition" onClick={() => setShowCreateForm(true)}>
-          <PlusIcon className="w-5 h-5" /> Add Branch
-        </Button>
-        <Input type="text" placeholder="Search branches..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="px-4 py-2 rounded-full border border-yellow-200 text-base focus:outline-none focus:ring-2 focus:ring-yellow-200 bg-yellow-50 text-yellow-900 shadow" />
-      </div>
-      <Card className="overflow-x-auto rounded-2xl shadow-2xl border border-yellow-100 bg-white/90">
-        {/* Explicitly type Table as Table<Branch> */}
-        <Table<Branch> columns={columns} data={filteredBranches} actions={(branch: Branch) => (
-          <div className="flex gap-2">
-            <Button variant="secondary" className="rounded-full px-3 py-1" onClick={() => setEditingBranch(branch)}><PencilIcon className="w-4 h-4" /></Button>
-            <Button variant="danger" className="rounded-full px-3 py-1" onClick={() => handleDeleteBranch(branch.branch_id)}><TrashIcon className="w-4 h-4" /></Button>
+      <div className="max-w-7xl mx-auto">
+        {/* Header */}
+        <div className="flex items-center justify-between mb-8">
+          <div>
+            <h1 className="text-4xl font-extrabold text-yellow-900 mb-2">Branch Management</h1>
+            <p className="text-yellow-700">Manage company branches and locations</p>
           </div>
-        )} />
-      </Card>
-      {(showCreateForm || editingBranch) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={() => { setShowCreateForm(false); setEditingBranch(null); }} />
-          <div className="relative bg-white rounded-2xl shadow-2xl border border-yellow-200 w-full max-w-md mx-4 p-6">
-            <h2 className="text-2xl font-bold text-yellow-900 mb-6">{editingBranch ? 'Edit Branch' : 'Create New Branch'}</h2>
-            <form onSubmit={e => {
-              e.preventDefault();
-              const formData = new FormData(e.currentTarget);
-              const data = {
-                name: formData.get('name') as string,
-                location: formData.get('location') as string,
-                manager: formData.get('manager') as string,
-              };
-              if (editingBranch) {
-                handleUpdateBranch(editingBranch.branch_id, data);
-              } else {
-                handleCreateBranch(data);
-              }
-            }}>
-              <div className="mb-4">
-                <label className="block text-yellow-800 font-bold mb-2">Branch Name</label>
-                <Input name="name" defaultValue={editingBranch?.name || ''} required className="w-full px-4 py-2 rounded border border-yellow-200" />
-              </div>
-              <div className="mb-4">
-                <label className="block text-yellow-800 font-bold mb-2">Location</label>
-                <Input name="location" defaultValue={editingBranch?.location || ''} className="w-full px-4 py-2 rounded border border-yellow-200" />
-              </div>
-              <div className="mb-4">
-                <label className="block text-yellow-800 font-bold mb-2">Manager</label>
-                <Input name="manager" defaultValue={editingBranch?.manager || ''} className="w-full px-4 py-2 rounded border border-yellow-200" />
-              </div>
-              <div className="flex justify-end gap-2">
-                <Button type="button" variant="secondary" onClick={() => { setShowCreateForm(false); setEditingBranch(null); }}>Cancel</Button>
-                <Button type="submit" variant="primary">{editingBranch ? 'Update' : 'Create'}</Button>
-              </div>
-            </form>
-          </div>
+          <Button
+            variant="primary"
+            onClick={() => setShowCreateForm(true)}
+            className="flex items-center gap-2"
+            disabled={createLoading}
+          >
+            <PlusIcon className="w-5 h-5" />
+            Create Branch
+          </Button>
         </div>
-      )}
+
+        {/* Search and Filters */}
+        <Card className="mb-6 p-4">
+          <div className="flex gap-4 items-center">
+            <Input
+              type="text"
+              placeholder="Search branches..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="flex-1"
+            />
+            <Button variant="secondary">Filter</Button>
+          </div>
+        </Card>
+
+        {/* Branches Table */}
+        <Card className="mb-6">
+          <Table
+            data={filteredBranches as unknown as Record<string, unknown>[]}
+            columns={columns}
+            actions={(row: Record<string, unknown>) => renderActions(row as unknown as Branch)}
+          />
+        </Card>
+
+        {/* Create/Edit Modal */}
+        {(showCreateForm || editingBranch) && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center">
+            <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={() => {
+              setShowCreateForm(false);
+              setEditingBranch(null);
+            }} />
+            
+            <div className="relative bg-white rounded-2xl shadow-2xl border border-yellow-200 w-full max-w-md mx-4 p-6">
+              <h2 className="text-2xl font-bold text-yellow-900 mb-6">
+                {editingBranch ? 'Edit Branch' : 'Create New Branch'}
+              </h2>
+              
+              <form onSubmit={(e) => {
+                e.preventDefault();
+                const formData = new FormData(e.currentTarget);
+                const data = {
+                  name: formData.get('name') as string,
+                  location: formData.get('location') as string || undefined,
+                  manager: formData.get('manager') as string || undefined
+                };
+                
+                if (editingBranch) {
+                  handleUpdateBranch(data);
+                } else {
+                  handleCreateBranch(data);
+                }
+              }}>
+                <div className="space-y-4">
+                  <Input
+                    label="Branch Name"
+                    name="name"
+                    defaultValue={editingBranch?.branchName ?? ''}
+                    required
+                    placeholder="Enter branch name"
+                  />
+                  <Input
+                    label="Location"
+                    name="location"
+                    defaultValue={editingBranch?.location ?? ''}
+                    placeholder="Enter location (optional)"
+                  />
+                  <Input
+                    label="Manager"
+                    name="manager"
+                    defaultValue={editingBranch?.manager ?? ''}
+                    placeholder="Enter manager name (optional)"
+                  />
+                </div>
+                
+                <div className="flex gap-3 pt-6">
+                  <Button 
+                    type="submit" 
+                    variant="primary" 
+                    className="flex-1"
+                    disabled={createLoading || updateLoading}
+                  >
+                    {editingBranch ? 'Update Branch' : 'Create Branch'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => {
+                      setShowCreateForm(false);
+                      setEditingBranch(null);
+                    }}
+                    className="flex-1"
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
-} 
+}

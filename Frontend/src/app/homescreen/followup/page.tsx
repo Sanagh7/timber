@@ -20,32 +20,100 @@ import {
 } from '@heroicons/react/24/outline';
 import QuickFollowupDrawer from '@/components/QuickFollowupDrawer';
 import { useSearchParams } from 'next/navigation';
-import { fetchFollowups, refreshFollowupData, Followup, fetchUserCompletedFollowup, fetchUserPendingFollowup, fetchUserOverdueFollowup } from '@/api/followups';
 import { searchAndFilterItems, SEARCH_CONFIGS } from '@/utils/searchUtils';
+import { useAuth } from '@/hooks/useAuth';
+import { useUserFollowups, useUserCompletedFollowups, useUserPendingFollowups, useUserOverdueFollowups, type Followup as GraphQLFollowup } from '@/hooks/useFollowups';
+import { type Followup as RestFollowup } from '@/api/followups';
 
 // Type for a followup row in the table (flattened followup + lead info)
-type FollowupTableRow = Followup & { lead_id: number; lead_name: string };
-type FollowupRow = Followup | FollowupTableRow;
+type FollowupTableRow = RestFollowup & { lead_id: number; lead_name: string };
+type FollowupRow = RestFollowup | FollowupTableRow;
+
+// Type conversion function from GraphQL to REST format
+const convertGraphQLToRestFollowup = (gqlFollowup: GraphQLFollowup): RestFollowup => {
+  return {
+    id: gqlFollowup.followupId,
+    followup_id: gqlFollowup.followupId,
+    lead_id: gqlFollowup.leadId,
+    followup_date: gqlFollowup.followupDate,
+    followup_remarks: gqlFollowup.followupRemarks || '',
+    followup_type: gqlFollowup.followupType,
+    notes: gqlFollowup.notes || '',
+    status: gqlFollowup.status,
+    created_at: gqlFollowup.createdAt || new Date().toISOString(),
+    // Add lead information if available
+    name: gqlFollowup.lead?.name || '',
+    contact: gqlFollowup.lead?.contact || '',
+    email: gqlFollowup.lead?.email || '',
+  } as RestFollowup;
+};
 
 // Type for a lead as returned by the API (with nested followup)
 type LeadWithFollowupApi = {
   lead_id: number;
   name: string;
-  followup?: { all?: Followup[] };
+  followup?: { all?: RestFollowup[] };
   // ...other fields
 };
 
 export default function FollowupPage() {
+  const { user } = useAuth();
+  const userId = user?.userId || 0;
+  const searchParams = useSearchParams();
+  const type = searchParams.get('type') || 'all';
+
   const [search, setSearch] = useState("");
   const [showFilters, setShowFilters] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [selectedLead, setSelectedLead] = useState<FollowupRow | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   
   // Filter state
   const [filterDate, setFilterDate] = useState('any');
   const [filterStatus, setFilterStatus] = useState('any');
   const [filterAssigned, setFilterAssigned] = useState('any');
   const [filterType, setFilterType] = useState('any');
+  
+  // Use appropriate GraphQL hook based on type
+  const allFollowupsHook = useUserFollowups(userId);
+  const completedFollowupsHook = useUserCompletedFollowups(userId);
+  const pendingFollowupsHook = useUserPendingFollowups(userId);
+  const overdueFollowupsHook = useUserOverdueFollowups(userId);
+
+  // Select the appropriate hook based on type
+  const getCurrentHook = () => {
+    switch (type) {
+      case 'completed':
+        return completedFollowupsHook;
+      case 'pending':
+        return pendingFollowupsHook;
+      case 'overdue':
+        return overdueFollowupsHook;
+      default:
+        return allFollowupsHook;
+    }
+  };
+
+  const { followups: graphqlFollowups, loading: isLoading, error: hookError, refetch } = getCurrentHook();
+
+  // Convert GraphQL followups to REST format and add lead information
+  const leads: FollowupTableRow[] = graphqlFollowups.map((followup: GraphQLFollowup) => {
+    const restFollowup = convertGraphQLToRestFollowup(followup);
+    return {
+      ...restFollowup,
+      lead_name: followup.lead?.name || 'Unknown Lead',
+      contact: followup.lead?.contact || 'N/A'
+    };
+  });
+
+  // Set error from GraphQL hook
+  useEffect(() => {
+    if (hookError) {
+      setError(hookError.message || 'Failed to load followups');
+    } else {
+      setError(null);
+    }
+  }, [hookError]);
   
   // Example users list (replace with real data if available)
   const users = [
@@ -64,13 +132,6 @@ export default function FollowupPage() {
     { value: 'BEFORE VISIT FOLLOW-UP', label: 'Before Visit' },
     { value: 'RAW DATA FOLLOW-UP', label: 'Raw Data' },
   ];
-  
-  const [leads, setLeads] = useState<FollowupRow[]>([]);
-  const [selectedLead, setSelectedLead] = useState<FollowupRow | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-
-  const searchParams = useSearchParams();
-  const type = searchParams.get('type');
 
   // Apply search and filtering to the leads data
   const filteredLeads = React.useMemo(() => {
@@ -113,117 +174,13 @@ export default function FollowupPage() {
     return filtered;
   }, [leads, search, filterDate, filterStatus, filterAssigned, filterType]);
 
-  const loadFollowups = useCallback(async () => {
-    try {
-      setIsLoading(true);
-      setError(null);
-      let data: FollowupRow[] = [];
-
-      // Build filters for API
-      const filters: Record<string, string | number | undefined> = {};
-      if (search) filters.name = search;
-      if (filterAssigned && filterAssigned !== 'any') filters.assign_to = filterAssigned;
-
-      if (type === 'completed') {
-        const leadsWithFollowups: LeadWithFollowupApi[] = await fetchUserCompletedFollowup(filters);
-        data = leadsWithFollowups.flatMap(lead =>
-          (lead.followup?.all || []).map(f => ({
-            ...f,
-            lead_id: lead.lead_id,
-            lead_name: lead.name,
-            name: lead.name,
-          }))
-        ).filter((f) => f.followup_type === 'completed');
-      } else if (type === 'overdue') {
-        const leadsWithFollowups: LeadWithFollowupApi[] = await fetchUserOverdueFollowup(filters);
-        data = leadsWithFollowups.flatMap(lead =>
-          (lead.followup?.all || []).map(f => ({
-            ...f,
-            lead_id: lead.lead_id,
-            lead_name: lead.name,
-            name: lead.name,
-          }))
-        ).filter((f) => f.followup_type === 'overdue');
-      } else if (type === 'pending') {
-        const leadsWithFollowups: LeadWithFollowupApi[] = await fetchUserPendingFollowup(filters);
-        data = leadsWithFollowups.flatMap(lead =>
-          (lead.followup?.all || []).map(f => ({
-            ...f,
-            lead_id: lead.lead_id,
-            lead_name: lead.name,
-            name: lead.name,
-          }))
-        ).filter((f) => f.followup_type === 'pending');
-      } else {
-        // For "all" followups, only show leads that are completed
-        const raw = await fetchFollowups();
-        let allLeads: LeadWithFollowupApi[];
-        
-        if (Array.isArray(raw) && raw.length > 0) {
-          const firstItem = raw[0];
-          if (typeof firstItem === 'object' && firstItem !== null && 'followup' in firstItem) {
-            allLeads = raw as unknown as LeadWithFollowupApi[];
-          } else {
-            allLeads = raw.map((f: Followup) => ({
-              lead_id: f.lead_id,
-              name: '',
-              followup: { all: [f] },
-            }));
-          }
-        } else {
-          allLeads = [];
-        }
-        
-        data = allLeads.flatMap(lead =>
-          (lead.followup?.all || []).map(f => ({
-            ...f,
-            lead_id: lead.lead_id,
-            lead_name: lead.name,
-            name: lead.name,
-          }))
-        ).filter((f) => f.followup_type === 'completed');
-      }
-      
-      // Improved deduplication logic
-      const uniqueFollowups = data.filter((followup, index, self) => {
-        const key = followup.id 
-          ? `id-${followup.id}` 
-          : `${followup.lead_id}-${followup.followup_date}-${followup.followup_type}-${followup.followup_remarks || followup.notes || ''}`;
-        
-        const isFirstOccurrence = index === self.findIndex(f => {
-          const fKey = f.id 
-            ? `id-${f.id}` 
-            : `${f.lead_id}-${f.followup_date}-${f.followup_type}-${f.followup_remarks || f.notes || ''}`;
-            return fKey === key;
-          });
-          
-        return isFirstOccurrence;
-      });
-        
-      setLeads(uniqueFollowups);
-    } catch (error) {
-      console.error('Error loading followups:', error);
-      setError('Failed to load followups. Please try again.');
-      setLeads([]);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [type, filterAssigned, search]);
-
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem("followups");
-    }
-    loadFollowups();
-  }, [loadFollowups]);
-
   const columns = [
-    { key: 'name' as keyof Followup, label: 'Lead Name' },
-    { key: 'followup_type' as keyof Followup, label: 'Followup Type' },
-    { key: 'status' as keyof Followup, label: 'Status' },
-    { key: 'assign_to' as keyof Followup, label: 'Assigned To' },
-    { key: 'tentetive_visit_date' as keyof Followup, label: 'Followup Date' },
-    { key: 'remarks' as keyof Followup, label: 'Notes' },
+    { key: 'name' as keyof RestFollowup, label: 'Lead Name' },
+    { key: 'followup_type' as keyof RestFollowup, label: 'Followup Type' },
+    { key: 'status' as keyof RestFollowup, label: 'Status' },
+    { key: 'assign_to' as keyof RestFollowup, label: 'Assigned To' },
+    { key: 'followup_date' as keyof RestFollowup, label: 'Followup Date' },
+    { key: 'notes' as keyof RestFollowup, label: 'Notes' },
   ];
 
   // Calculate summary statistics
@@ -246,10 +203,11 @@ export default function FollowupPage() {
   }, [leads]);
 
   const handleRefresh = async () => {
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem("followups");
+    try {
+      await refetch();
+    } catch (error) {
+      console.error('Error refreshing followups:', error);
     }
-    await loadFollowups();
   };
 
   const handleExport = () => {
@@ -617,52 +575,31 @@ export default function FollowupPage() {
             followup={selectedLead}
             onUpdate={async (updated: FollowupRow) => {
               console.log('Received updated followup:', updated);
-              
               setSelectedLead(updated);
               
-              setLeads(prev => {
-                const updatedLeads = prev.map(l => {
-                  if (l && 'id' in l && 'id' in updated && l.id === updated.id) {
-                    const mergedData = { ...l, ...updated };
-                    return mergedData;
-                  }
-                  
-                  if (l && 'lead_id' in l && 'lead_id' in updated && l.lead_id === updated.lead_id) {
-                    const originalKey = `${l.lead_id}-${l.followup_date}-${l.followup_type}-${l.followup_remarks || l.notes || ''}`;
-                    const updatedKey = `${updated.lead_id}-${updated.followup_date}-${updated.followup_type}-${updated.followup_remarks || updated.notes || ''}`;
-                    
-                    const isSameFollowup = originalKey === updatedKey;
-                    
-                    if (isSameFollowup) {
-                      const mergedData = { ...l, ...updated };
-                      return mergedData;
-                    }
-                  }
-                  return l;
-                });
-                
-                const uniqueUpdatedLeads = updatedLeads.filter((followup, index, self) => {
-                  const key = followup.id 
-                    ? `id-${followup.id}` 
-                    : `${followup.lead_id}-${followup.followup_date}-${followup.followup_type}-${followup.followup_remarks || followup.notes || ''}`;
-                  
-                  const isFirstOccurrence = index === self.findIndex(f => {
-                    const fKey = f.id 
-                      ? `id-${f.id}` 
-                      : `${f.lead_id}-${f.followup_date}-${f.followup_type}-${f.followup_remarks || f.notes || ''}`;
-                    return fKey === key;
-                  });
-                  
-                  return isFirstOccurrence;
-                });
-                
-                return uniqueUpdatedLeads;
-              });
+              // Check if the followup was marked as completed
+              const isCompleted = updated.status === 'completed';
               
-              try {
-                await refreshFollowupData();
-              } catch (error) {
-                console.warn('Failed to refresh followup data:', error);
+              console.log('Followup update - isCompleted:', isCompleted, 'updated:', updated);
+              
+              if (isCompleted) {
+                setDrawerOpen(false);
+                // For main dashboard, we might want to refresh to get updated counts
+                setTimeout(async () => {
+                  try {
+                    console.log('Refreshing data after completion...');
+                    await refetch();
+                  } catch (error) {
+                    console.warn('Failed to refresh data after completion:', error);
+                  }
+                }, 1000);
+              } else {
+                // For other updates, refresh immediately
+                try {
+                  await refetch();
+                } catch (error) {
+                  console.warn('Failed to refresh followup data:', error);
+                }
               }
             }}
           />

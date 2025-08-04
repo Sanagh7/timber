@@ -27,12 +27,12 @@ import Button from '@/components/Button';
 import Input from '@/components/Input';
 import Card from '@/components/Card';
 import Avatar from '@/components/Avatar';
-import { logout } from '@/api/auth';
-import { fetchUserOverdueFollowup } from '@/api/followups';
-import { fetchLeadsByUser, Lead } from '@/api/leads';
-import { fetchCustomers } from '@/api/customers';
+import { useAuth } from '@/hooks/useAuth';
+import { useUserOverdueFollowups } from '@/hooks/useFollowups';
+import { useLeadsByUser } from '@/hooks/useLeads';
+import { useCustomerLeads } from '@/hooks/useLeads';
 
-// Types for dashboard data
+
 interface DashboardData {
   leadsToday: number;
   leadsThisMonth: number;
@@ -73,7 +73,7 @@ interface DashboardData {
   }[];
 }
 
-// Animated KPI numbers
+
 function AnimatedNumber({ value }: { value: number }) {
   const [display, setDisplay] = useState(0);
   useEffect(() => {
@@ -189,7 +189,6 @@ export default function HomeScreen() {
   const dropdownRef = useRef<HTMLDivElement>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
-  const [overdueCount, setOverdueCount] = useState(0);
   const [dashboardData, setDashboardData] = useState<DashboardData>({
     leadsToday: 0,
     leadsThisMonth: 0,
@@ -209,238 +208,177 @@ export default function HomeScreen() {
     lostLeadsAnalysis: [],
     recentActivity: [],
   });
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // GraphQL hooks
+  const { user, logout: logoutUser } = useAuth();
+  const userId = user?.userId || parseInt(localStorage.getItem('user_id') || '0');
+  const { leadsByUser, loading: leadsLoading, error: leadsError } = useLeadsByUser(userId);
+  const { customerLeads, loading: customersLoading, error: customersError } = useCustomerLeads();
+  const { followups: overdueFollowups, loading: followupsLoading, error: followupsError } = useUserOverdueFollowups(userId);
 
-  // Get user info from localStorage
-  const [userName, setUserName] = useState("");
-  const [userPhone, setUserPhone] = useState("");
-  
+  const isLoading = leadsLoading || customersLoading || followupsLoading;
+  const error = leadsError || customersError || followupsError;
+  const overdueCount = overdueFollowups?.length || 0;
+
+  // Get user info from auth or localStorage
+  const userName = user?.fullName || localStorage.getItem("userName") || "";
+  const userPhone = user?.contact || localStorage.getItem("userPhone") || "";
+
+  // Calculate dashboard data when data changes
   useEffect(() => {
-    const storedUserName = localStorage.getItem("userName") || "";
-    const storedUserPhone = localStorage.getItem("userPhone") || "";
-    
-    console.log('🔍 Debug - Stored user name:', storedUserName);
-    console.log('🔍 Debug - Stored user phone:', storedUserPhone);
-    
-    setUserName(storedUserName);
-    setUserPhone(storedUserPhone);
-  }, []);
+    if (!leadsByUser || !customerLeads) return;
 
-  // Fetch all dashboard data
-  useEffect(() => {
-    async function fetchDashboardData() {
-      setIsLoading(true);
-      setError(null);
-      
-      try {
-        console.log('🔍 Debug - Fetching dashboard data...');
-        
-        // Fetch all required data in parallel
-        const [leads, customers, overdueFollowups] = await Promise.all([
-          fetchLeadsByUser(),
-          fetchCustomers(),
-          fetchUserOverdueFollowup()
-        ]);
+    console.log('🔍 Debug - Calculating dashboard data...', { 
+      leadsCount: leadsByUser.length, 
+      customersCount: customerLeads.length,
+      overdueCount: overdueFollowups?.length || 0
+    });
 
-        console.log('🔍 Debug - Fetched data:', { 
-          leadsCount: leads.length, 
-          customersCount: customers.length,
-          overdueCount: overdueFollowups.length 
-        });
+    // Calculate leads today
+    const today = new Date();
+    const leadsToday = leadsByUser.filter(lead => {
+      if (!lead.createdAt) return false;
+      const leadDate = new Date(lead.createdAt);
+      return leadDate.toDateString() === today.toDateString();
+    }).length;
 
-        // Calculate leads today
-        const today = new Date();
-        const leadsToday = leads.filter((lead: Lead) => {
-          if (!lead.created_at) return false;
-          const leadDate = new Date(lead.created_at);
-          return leadDate.toDateString() === today.toDateString();
-        }).length;
+    // Calculate leads this month
+    const currentMonth = today.getMonth();
+    const currentYear = today.getFullYear();
+    const leadsThisMonth = leadsByUser.filter(lead => {
+      if (!lead.createdAt) return false;
+      const leadDate = new Date(lead.createdAt);
+      return leadDate.getMonth() === currentMonth && leadDate.getFullYear() === currentYear;
+    }).length;
 
-        // Calculate leads this month
-        const currentMonth = today.getMonth();
-        const currentYear = today.getFullYear();
-        const leadsThisMonth = leads.filter((lead: Lead) => {
-          if (!lead.created_at) return false;
-          const leadDate = new Date(lead.created_at);
-          return leadDate.getMonth() === currentMonth && leadDate.getFullYear() === currentYear;
-        }).length;
+    // Calculate lead status counts
+    const leadStatus = {
+      afterVisit: leadsByUser.filter(lead => lead.leadType === 'After Visit').length,
+      beforeVisit: leadsByUser.filter(lead => lead.leadType === 'Before Visit').length,
+      rawData: leadsByUser.filter(lead => lead.leadType === 'Raw Data').length,
+      unrated: leadsByUser.filter(lead => lead.leadType === 'Unrated').length,
+      untouched: leadsByUser.filter(lead => lead.leadType === 'Untouched').length,
+      ongoing: leadsByUser.filter(lead => lead.leadType === 'Ongoing').length,
+      qualified: leadsByUser.filter(lead => lead.leadType === 'Qualified').length,
+    };
 
-        // Calculate lead status counts
-        const leadStatus = {
-          afterVisit: leads.filter((lead: Lead) => lead.lead_type === 'After Visit').length,
-          beforeVisit: leads.filter((lead: Lead) => lead.lead_type === 'Before Visit').length,
-          rawData: leads.filter((lead: Lead) => lead.lead_type === 'Raw Data').length,
-          unrated: leads.filter((lead: Lead) => lead.lead_type === 'Unrated').length,
-          untouched: leads.filter((lead: Lead) => lead.lead_type === 'Untouched').length,
-          ongoing: leads.filter((lead: Lead) => lead.lead_type === 'Ongoing').length,
-          qualified: leads.filter((lead: Lead) => lead.lead_type === 'Qualified').length,
-        };
-
-        // Calculate lead sources
-        const sourceCounts: { [key: string]: number } = {};
-        leads.forEach(lead => {
-          if (lead.source) {
-            sourceCounts[lead.source] = (sourceCounts[lead.source] || 0) + 1;
-          }
-        });
-
-        const totalLeadsWithSource = Object.values(sourceCounts).reduce((sum, count) => sum + count, 0);
-        const leadSources = Object.entries(sourceCounts).map(([source, count], index) => {
-          const colors = ['bg-orange-400', 'bg-yellow-400', 'bg-yellow-500', 'bg-yellow-300', 'bg-green-400', 'bg-orange-300'];
-          return {
-            source,
-            count,
-            percentage: totalLeadsWithSource > 0 ? Math.round((count / totalLeadsWithSource) * 100) : 0,
-            color: colors[index % colors.length]
-          };
-        });
-
-        // Calculate conversions by user (simplified - you may need to adjust based on your conversion logic)
-        const userCounts: { [key: string]: number } = {};
-        leads.forEach(lead => {
-          if (lead.assign_to) {
-            const userName = lead.assign_to;
-            userCounts[userName] = (userCounts[userName] || 0) + 1;
-          }
-        });
-
-        const conversionsByUser = Object.entries(userCounts).map(([user, conversions]) => ({
-          user,
-          conversions,
-          color: conversions > 0 ? 'text-green-600' : 'text-gray-500'
-        }));
-
-        // Calculate lost leads analysis based on lead status and remarks
-        const lostLeadsReasons: { [key: string]: number } = {};
-        leads.forEach(lead => {
-          // Check if lead is marked as lost or has specific status
-          if (lead.lead_type === 'Lost' || lead.lead_type === 'Rejected') {
-            // Analyze remarks to determine reason
-            const remarks = (lead.remarks || '').toLowerCase();
-            if (remarks.includes('competitor') || remarks.includes('chose competitor')) {
-              lostLeadsReasons['Chose competitor'] = (lostLeadsReasons['Chose competitor'] || 0) + 1;
-            } else if (remarks.includes('not interested') || remarks.includes('not interested')) {
-              lostLeadsReasons['Not interested'] = (lostLeadsReasons['Not interested'] || 0) + 1;
-            } else if (remarks.includes('unresponsive') || remarks.includes('no response')) {
-              lostLeadsReasons['Unresponsive'] = (lostLeadsReasons['Unresponsive'] || 0) + 1;
-            } else if (remarks.includes('no decision') || remarks.includes('decision authority')) {
-              lostLeadsReasons['No decision authority'] = (lostLeadsReasons['No decision authority'] || 0) + 1;
-            } else if (remarks.includes('requirements changed') || remarks.includes('scope changed')) {
-              lostLeadsReasons['Requirements changed'] = (lostLeadsReasons['Requirements changed'] || 0) + 1;
-            } else if (remarks.includes('budget') || remarks.includes('cost')) {
-              lostLeadsReasons['Budget constraints'] = (lostLeadsReasons['Budget constraints'] || 0) + 1;
-            } else {
-              // Default category for lost leads
-              lostLeadsReasons['Other'] = (lostLeadsReasons['Other'] || 0) + 1;
-            }
-          }
-        });
-
-        const colorMap = {
-          'Chose competitor': 'bg-pink-100 text-pink-800',
-          'Not interested': 'bg-green-100 text-green-800',
-          'Unresponsive': 'bg-blue-100 text-blue-800',
-          'No decision authority': 'bg-purple-100 text-purple-800',
-          'Requirements changed': 'bg-green-100 text-green-800',
-          'Budget constraints': 'bg-yellow-100 text-yellow-800',
-          'Other': 'bg-gray-100 text-gray-800'
-        };
-
-        const lostLeadsAnalysis = Object.entries(lostLeadsReasons).map(([reason, count]) => ({
-          reason,
-          count,
-          color: colorMap[reason as keyof typeof colorMap] || 'bg-gray-100 text-gray-800'
-        }));
-
-        // If no lost leads data, show some default data
-        if (lostLeadsAnalysis.length === 0) {
-          lostLeadsAnalysis.push(
-            { reason: "Chose competitor", count: 0, color: "bg-pink-100 text-pink-800" },
-            { reason: "Not interested", count: 0, color: "bg-green-100 text-green-800" },
-            { reason: "Unresponsive", count: 0, color: "bg-blue-100 text-blue-800" },
-            { reason: "No decision authority", count: 0, color: "bg-purple-100 text-purple-800" },
-            { reason: "Requirements changed", count: 0, color: "bg-green-100 text-green-800" },
-            { reason: "Budget constraints", count: 0, color: "bg-yellow-100 text-yellow-800" }
-          );
-        }
-
-        // Create dynamic recent activity based on actual lead data
-        const recentActivity: Array<{
-          id: number;
-          type: string;
-          user: string;
-          action: string;
-          time: string;
-          icon: React.ComponentType<{ className?: string }>;
-        }> = [];
-        const now = new Date();
-        
-        // Add recent leads as activity
-        const recentLeads = leads
-          .filter(lead => lead.created_at)
-          .sort((a, b) => new Date(b.created_at!).getTime() - new Date(a.created_at!).getTime())
-          .slice(0, 3);
-
-        recentLeads.forEach((lead, index) => {
-          const leadDate = new Date(lead.created_at!);
-          const timeDiff = now.getTime() - leadDate.getTime();
-          const minutes = Math.floor(timeDiff / (1000 * 60));
-          const hours = Math.floor(timeDiff / (1000 * 60 * 60));
-          
-          let timeAgo = '';
-          if (minutes < 60) {
-            timeAgo = `${minutes} min ago`;
-          } else if (hours < 24) {
-            timeAgo = `${hours} hr ago`;
-          } else {
-            timeAgo = `${Math.floor(hours / 24)} days ago`;
-          }
-
-          recentActivity.push({
-            id: index + 1,
-            type: "lead",
-            user: lead.created_by || "User",
-            action: `added a new lead: ${lead.name}`,
-            time: timeAgo,
-            icon: UserIcon
-          });
-        });
-
-        setDashboardData({
-          leadsToday,
-          leadsThisMonth,
-          totalLeads: leads.length,
-          customers: customers.length,
-          leadStatus,
-          leadSources,
-          conversionsByUser,
-          lostLeadsAnalysis,
-          recentActivity,
-        });
-
-        setOverdueCount(overdueFollowups.length);
-        
-        console.log('🔍 Debug - Dashboard data calculated:', {
-          leadsToday,
-          leadsThisMonth,
-          totalLeads: leads.length,
-          customers: customers.length,
-          leadStatus,
-          leadSources: leadSources.length,
-          conversionsByUser: conversionsByUser.length
-        });
-
-      } catch (err) {
-        console.error('Error fetching dashboard data:', err);
-        setError('Failed to load dashboard data');
-      } finally {
-        setIsLoading(false);
+    // Calculate lead sources
+    const sourceCounts: { [key: string]: number } = {};
+    leadsByUser.forEach(lead => {
+      if (lead.source) {
+        sourceCounts[lead.source] = (sourceCounts[lead.source] || 0) + 1;
       }
-    }
+    });
 
-    fetchDashboardData();
-  }, []);
+    const totalLeadsWithSource = Object.values(sourceCounts).reduce((sum, count) => sum + count, 0);
+    const leadSources = Object.entries(sourceCounts).map(([source, count], index) => {
+      const colors = ['bg-orange-400', 'bg-yellow-400', 'bg-yellow-500', 'bg-yellow-300', 'bg-green-400', 'bg-orange-300'];
+      return {
+        source,
+        count,
+        percentage: totalLeadsWithSource > 0 ? Math.round((count / totalLeadsWithSource) * 100) : 0,
+        color: colors[index % colors.length]
+      };
+    });
+
+    // Calculate conversions by user
+    const userCounts: { [key: string]: number } = {};
+    leadsByUser.forEach(lead => {
+      if (lead.assignTo) {
+        const userName = String(lead.assignTo);
+        userCounts[userName] = (userCounts[userName] || 0) + 1;
+      }
+    });
+
+    const conversionsByUser = Object.entries(userCounts).map(([user, conversions]) => ({
+      user,
+      conversions,
+      color: conversions > 0 ? 'text-green-600' : 'text-gray-500'
+    }));
+
+    // Calculate lost leads analysis
+    const lostLeadsReasons: { [key: string]: number } = {};
+    leadsByUser.forEach(lead => {
+      if (lead.leadType === 'Lost' || lead.leadType === 'Rejected') {
+        const remarks = (lead.remarks || '').toLowerCase();
+        if (remarks.includes('competitor')) {
+          lostLeadsReasons['Chose competitor'] = (lostLeadsReasons['Chose competitor'] || 0) + 1;
+        } else if (remarks.includes('not interested')) {
+          lostLeadsReasons['Not interested'] = (lostLeadsReasons['Not interested'] || 0) + 1;
+        } else if (remarks.includes('unresponsive')) {
+          lostLeadsReasons['Unresponsive'] = (lostLeadsReasons['Unresponsive'] || 0) + 1;
+        } else if (remarks.includes('budget')) {
+          lostLeadsReasons['Budget constraints'] = (lostLeadsReasons['Budget constraints'] || 0) + 1;
+        } else {
+          lostLeadsReasons['Other'] = (lostLeadsReasons['Other'] || 0) + 1;
+        }
+      }
+    });
+
+    const colorMap = {
+      'Chose competitor': 'bg-pink-100 text-pink-800',
+      'Not interested': 'bg-green-100 text-green-800',
+      'Unresponsive': 'bg-blue-100 text-blue-800',
+      'Budget constraints': 'bg-yellow-100 text-yellow-800',
+      'Other': 'bg-gray-100 text-gray-800'
+    };
+
+    const lostLeadsAnalysis = Object.entries(lostLeadsReasons).map(([reason, count]) => ({
+      reason,
+      count,
+      color: colorMap[reason as keyof typeof colorMap] || 'bg-gray-100 text-gray-800'
+    }));
+
+    // Create recent activity
+    const recentActivity: Array<{
+      id: number;
+      type: string;
+      user: string;
+      action: string;
+      time: string;
+      icon: React.ComponentType<{ className?: string }>;
+    }> = [];
+    
+    const now = new Date();
+    const recentLeads = leadsByUser
+      .filter(lead => lead.createdAt)
+      .sort((a, b) => new Date(b.createdAt!).getTime() - new Date(a.createdAt!).getTime())
+      .slice(0, 3);
+
+    recentLeads.forEach((lead, index) => {
+      const leadDate = new Date(lead.createdAt!);
+      const timeDiff = now.getTime() - leadDate.getTime();
+      const hours = Math.floor(timeDiff / (1000 * 60 * 60));
+      
+      let timeAgo = '';
+      if (hours < 24) {
+        timeAgo = `${hours} hr ago`;
+      } else {
+        timeAgo = `${Math.floor(hours / 24)} days ago`;
+      }
+
+      recentActivity.push({
+        id: index + 1,
+        type: "lead",
+        user: lead.createdBy ? String(lead.createdBy) : "User",
+        action: `added a new lead: ${lead.name}`,
+        time: timeAgo,
+        icon: UserIcon
+      });
+    });
+
+    setDashboardData({
+      leadsToday,
+      leadsThisMonth,
+      totalLeads: leadsByUser.length,
+      customers: customerLeads.length,
+      leadStatus,
+      leadSources,
+      conversionsByUser,
+      lostLeadsAnalysis,
+      recentActivity,
+    });
+
+  }, [leadsByUser, customerLeads, overdueFollowups]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -506,7 +444,7 @@ export default function HomeScreen() {
       <div className="min-h-screen bg-gradient-to-br from-yellow-50 via-orange-50 to-yellow-100 flex items-center justify-center">
         <div className="text-center">
           <div className="text-red-500 text-xl mb-4">⚠️</div>
-          <p className="text-gray-600">{error}</p>
+          <p className="text-gray-600">{error.message || 'An error occurred while loading data'}</p>
           <button 
             onClick={() => window.location.reload()} 
             className="mt-4 px-4 py-2 bg-yellow-500 text-white rounded-lg hover:bg-yellow-600"

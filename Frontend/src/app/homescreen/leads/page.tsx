@@ -11,16 +11,14 @@ import Avatar from '@/components/Avatar';
 import ExpandableData from '@/components/ExpandableData';
 import LoadingSpinner from '@/components/LoadingSpinner';
 import ErrorBoundary from '@/components/ErrorBoundary';
-import { fetchLeads, updateLead, addLead, fetchLeadsByUser } from '@/api/leads';
+import { useLeads, useLeadsByUser, useCreateLead, useUpdateLead } from '@/hooks/useLeads';
+import { useDivisions } from '@/hooks/useDivisions';
+import { useSubDivisions } from '@/hooks/useSubDivisions';
+import { useBranches } from '@/hooks/useBranches';
+import { useUsers } from '@/hooks/useUsers';
 import { searchAndFilterItems, SEARCH_CONFIGS } from '@/utils/searchUtils';
 import AddLeadPanel from '@/components/AddLeadPanel';
 import { useSearchParams } from 'next/navigation';
-import { fetchDivisions } from '@/api/divisions';
-import { fetchSubDivisions } from '@/api/subdivisions';
-import {
-  fetchRawLeadById, fetchCompletedLeadById, fetchAfterVisitLeadById, fetchBeforeVisitLeadById, fetchLeadById
-} from '@/api/leads';
-import { BranchService, Branch } from '@/api/branches';
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
 import { getApiUrl } from '@/config/api';
@@ -48,17 +46,17 @@ type LeadForm = {
   updated_at: string;
   is_customer?: boolean;
   remarks: string;
-  created_by?: string; // Add field to show who created the lead
+  created_by?: string; 
 };
 
-// Interface for imported lead data
+
 interface ImportedLead {
   name?: string;
   contact?: string;
   email?: string;
   gender?: string;
   address?: string;
-  // Common variations of field names
+  
   Name?: string;
   Contact?: string;
   Email?: string;
@@ -73,33 +71,36 @@ interface ImportedLead {
   'Mobile Number'?: string;
   'Email Address'?: string;
   'Full Address'?: string;
-  [key: string]: unknown; // Allow for additional fields from CSV/Excel
+  [key: string]: unknown;
 }
 
 export default function LeadsPage() {
   const searchParams = useSearchParams();
   const selectedType = searchParams.get('type');
 
-  // Removed unused selectedLeadType to fix lint error
+  // GraphQL hooks
+  const { data: leadsData, loading: leadsLoading, error: leadsError, refetch: refetchLeads } = useLeads();
+  const { data: userLeadsData, loading: userLeadsLoading } = useLeadsByUser();
+  const { users, loading: usersLoading, error: usersError } = useUsers();
+  const { divisions, loading: divisionsLoading, error: divisionsError } = useDivisions();
+  const { subdivisions, loading: subdivisionsLoading } = useSubDivisions();
+  const { branches, loading: branchesLoading } = useBranches();
+  const [createLead] = useCreateLead();
+  const [updateLead] = useUpdateLead();
+
+  // State
   const [addLeadOpen, setAddLeadOpen] = useState(false);
   const [leads, setLeads] = useState<LeadForm[]>([]);
   const [filterPopupOpen, setFilterPopupOpen] = useState(false);
-  const [users, setUsers] = useState<{ id: number; name: string }[]>([]);
-  const [divisions, setDivisions] = useState<{ division_id: number; division_name: string }[]>([]);
-  const [subdivisions, setSubdivisions] = useState<{ subdivision_id: number; subdivision_name: string; division_id: number }[]>([]);
-  const [search, setSearch] = useState(""); // <-- Add search state
-  // Add a loading state for lead details
+  const [search, setSearch] = useState("");
   const [leadDetailsLoading, setLeadDetailsLoading] = useState(false);
-  // Add loading states for production
-  const [isLoading, setIsLoading] = useState(true);
-  const [isLoadingUsers, setIsLoadingUsers] = useState(false);
-  const [isLoadingDivisions, setIsLoadingDivisions] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // Remove internal selectedLeadType state
-  // const [selectedLeadType, setSelectedLeadType] = useState<string>('');
-
-  // Filter state
-  // Ensure filters type includes subdivision_id and division_id as string
+  
+  // Compute loading states
+  const isLoading = leadsLoading || userLeadsLoading;
+  const isLoadingUsers = usersLoading;
+  const isLoadingDivisions = divisionsLoading || subdivisionsLoading;
+  const error = leadsError || usersError || divisionsError;
+  
   const [filters, setFilters] = useState<{
     name: string;
     contact: string;
@@ -120,7 +121,7 @@ export default function LeadsPage() {
     is_customer: string;
     subdivision_id: string;
     division_id: string;
-    source: string; // <-- Added
+    source: string; 
   }>({
     name: '',
     contact: '',
@@ -141,10 +142,10 @@ export default function LeadsPage() {
     is_customer: '',
     subdivision_id: '',
     division_id: '',
-    source: '', // <-- Added
+    source: '', 
   });
 
-  // Filtered leads using utility function
+  
   const filteredLeads = searchAndFilterItems(
     leads,
     search,
@@ -161,261 +162,113 @@ export default function LeadsPage() {
   // Add showAllColumns state for toggling columns
   const [showAllColumns, setShowAllColumns] = useState(false);
 
-  // Fetch users for assign_to dropdown
+  // Process leads data from GraphQL
   useEffect(() => {
-    setIsLoadingUsers(true);
-    setError(null);
+    const userRole = localStorage.getItem('role');
+    const isAdmin = userRole?.toLowerCase() === 'admin';
     
-    fetch('http://127.0.0.1:8000/api/user/getusers', {
-      headers: {
-        'Authorization': `Bearer ${localStorage.getItem('token')}`,
-        'Content-Type': 'application/json'
-      }
-    })
-      .then(res => {
-        if (!res.ok) {
-          throw new Error(`Failed to fetch users: ${res.status}`);
-        }
-        return res.json();
-      })
-      .then(data => {
-        console.log('Fetched users:', data);
-        // If your backend returns { data: [...] }
-        const usersArr = Array.isArray(data.data) ? data.data : data;
-        setUsers(usersArr.map((u: { user_id?: number; id?: number; full_name?: string; name?: string }) => ({
-          id: u.user_id || u.id || 0,
-          name: u.full_name || u.name || 'Unknown User'
-        })));
-      })
-      .catch((err) => {
-        console.error('Error fetching users:', err);
-        setError('Failed to load users. Please try again.');
-        setUsers([]);
-      })
-      .finally(() => {
-        setIsLoadingUsers(false);
-      });
-  }, []);
-
-  // Fetch divisions and subdivisions
-  useEffect(() => {
-    setIsLoadingDivisions(true);
-    setError(null);
+    let sourceLeads: any[] = [];
+    if (isAdmin && leadsData?.leads && Array.isArray(leadsData.leads)) {
+      sourceLeads = leadsData.leads;
+    } else if (userLeadsData?.leadsByUser && Array.isArray(userLeadsData.leadsByUser)) {
+      sourceLeads = userLeadsData.leadsByUser;
+    }
     
-    Promise.all([
-      fetchDivisions().then((data) => {
-        const arr = Array.isArray(data) ? data : [];
-        const mapped = arr.map((item) => ({
-          division_id: Number(item.division_id ?? item.id),
-          division_name: String(item.division_name ?? item.name),
-          // ...other fields as needed
-        }));
-        setDivisions(mapped);
-      }).catch((err) => {
-        console.error('Error fetching divisions:', err);
-        setError('Failed to load divisions. Please try again.');
-      }),
-      fetchSubDivisions().then((data: unknown) => {
-        // data may be { subdivisions: [...] } or just an array
-        const rawArr: Record<string, unknown>[] = Array.isArray(data)
-          ? data as Record<string, unknown>[]
-          : ((data as { subdivisions?: Record<string, unknown>[] })?.subdivisions
-            || (data as { data?: Record<string, unknown>[] })?.data
-            || []);
-        const arr = rawArr.map((item) => ({
-          subdivision_id: Number(item.subdivision_id ?? item.id),
-          subdivision_name: String(item.subdivision_name ?? item.name),
-          division_id: Number(item.division_id ?? item.division),
-          // ...add other fields as needed
-        }));
-        console.log('Loaded subdivisions:', arr);
-        setSubdivisions(arr);
-      }).catch((err) => {
-        console.error('Error fetching subdivisions:', err);
-        setError('Failed to load subdivisions. Please try again.');
-      })
-    ]).finally(() => {
-      setIsLoadingDivisions(false);
-    });
-  }, []);
-
-  const [branchOptions, setBranchOptions] = useState<{ value: string; label: string }[]>([]);
-
-  useEffect(() => {
-    async function fetchBranches() {
-      try {
-        const branches: Branch[] = await BranchService.getAllBranches();
-        setBranchOptions(branches.map(branch => ({ value: branch.branch_id?.toString() || branch.name, label: branch.name })));
-      } catch {
-        setBranchOptions([]);
+    // Ensure sourceLeads is an array
+    if (!Array.isArray(sourceLeads)) {
+      sourceLeads = [];
+    }
+    
+    // Filter leads by type if specified
+    let filteredLeads = sourceLeads;
+    if (selectedType && Array.isArray(sourceLeads)) {
+      const decodedType = decodeURIComponent(selectedType);
+      if (decodedType === 'Raw Data') {
+        filteredLeads = sourceLeads.filter(lead => lead?.leadType === 'Raw Data');
+      } else if (decodedType === 'Complete') {
+        filteredLeads = sourceLeads.filter(lead => lead?.leadType === 'Complete');
+      } else if (decodedType === 'After Visit') {
+        filteredLeads = sourceLeads.filter(lead => lead?.leadType === 'After Visit');
+      } else if (decodedType === 'Before Visit') {
+        filteredLeads = sourceLeads.filter(lead => lead?.leadType === 'Before Visit');
       }
     }
-    fetchBranches();
-  }, []);
-
-    // Load leads from backend on mount
-  React.useEffect(() => {
-    async function fetchLeadsByType() {
-      setIsLoading(true);
-      setError(null);
-      
-      try {
-        // Decode the selectedType to handle URL encoding
-        const decodedType = selectedType ? decodeURIComponent(selectedType) : null;
-        
-        // Check if user is admin to determine which leads to fetch
-        const userRole = localStorage.getItem('role');
-        const isAdmin = userRole?.toLowerCase() === 'admin';
-        
-        console.log('🔍 Debug - User role:', userRole);
-        console.log('🔍 Debug - Is admin:', isAdmin);
-        
-        let allLeads = [];
-        if (isAdmin) {
-          // Admin sees all leads
-          console.log('🔍 Debug - Fetching all leads for admin');
-          allLeads = await fetchLeads();
-        } else {
-          // Regular users see only their own leads
-          console.log('🔍 Debug - Fetching user-specific leads');
-          allLeads = await fetchLeadsByUser();
-        }
-        
-        console.log('🔍 Debug - Total leads fetched:', allLeads.length);
-        console.log('🔍 Debug - Sample lead data:', allLeads[0]);
-        
-        let filteredLeads = allLeads;
-        if (decodedType === 'Raw Data') {
-          filteredLeads = allLeads.filter(lead => lead.lead_type === 'Raw Data');
-        } else if (decodedType === 'Complete') {
-          filteredLeads = allLeads.filter(lead => lead.lead_type === 'Complete');
-        } else if (decodedType === 'After Visit') {
-          filteredLeads = allLeads.filter(lead => lead.lead_type === 'After Visit');
-        } else if (decodedType === 'Before Visit') {
-          filteredLeads = allLeads.filter(lead => lead.lead_type === 'Before Visit');
-        }
-        
-        // Ensure filteredLeads is mapped to LeadForm[] (add missing fields if necessary)
-        const leadsArr = Array.isArray(filteredLeads) ? filteredLeads : [];
-        
-        const leadsFormData: LeadForm[] = leadsArr.map((lead) => {
-            if (typeof lead === 'object' && lead !== null) {
-              const l = lead as Record<string, unknown>;
-              return {
-                name: typeof l.name === 'string' ? l.name : '',
-                contact: l.contact ? String(l.contact) : '',
-                address: typeof l.address === 'string' ? l.address : '',
-                email: typeof l.email === 'string' ? l.email : '',
-                gender: typeof l.gender === 'string' ? l.gender : '',
-                city: typeof l.city === 'string' ? l.city : '',
-                landmark: typeof l.landmark === 'string' ? l.landmark : '',
-                lead_type: typeof l.lead_type === 'string' ? l.lead_type : '',
-                source: typeof l.source === 'string' ? l.source : '',
-                category: typeof l.category === 'string' ? l.category : '',
-                pan_vat: typeof l.pan_vat === 'string' ? l.pan_vat : '',
-                company_name: typeof l.company_name === 'string' ? l.company_name : '',
-                branch: typeof l.branch === 'string' ? l.branch : '',
-                tentetive_visit_date: typeof l.tentetive_visit_date === 'string' ? l.tentetive_visit_date : '',
-                tentetive_purchase_date: typeof l.tentetive_purchase_date === 'string' ? l.tentetive_purchase_date : '',
-                division_id: l.division_id && typeof l.division_id === 'object' && 'id' in l.division_id
-                  ? (l.division_id as { id: number }).id
-                  : typeof l.division_id === 'number'
-                    ? l.division_id
-                    : typeof l.division_id === 'string' && l.division_id !== ''
-                      ? Number(l.division_id)
-                      : undefined,
-                subdivision_id: l.subdivision_id && typeof l.subdivision_id === 'object' && 'id' in l.subdivision_id
-                  ? (l.subdivision_id as { id: number }).id
-                  : typeof l.subdivision_id === 'number'
-                    ? l.subdivision_id
-                    : typeof l.subdivision_id === 'string' && l.subdivision_id !== ''
-                      ? Number(l.subdivision_id)
-                      : undefined,
-                assign_to: typeof l.assign_to === 'string' ? l.assign_to : null,
-                created_at: typeof l.created_at === 'string' ? l.created_at : '',
-                updated_at: typeof l.updated_at === 'string' ? l.updated_at : '',
-                lead_id: typeof l.lead_id === 'number' ? l.lead_id : undefined,
-                is_customer: typeof l.is_customer === 'boolean' ? l.is_customer : false,
-                remarks: typeof l.remarks === 'string' ? l.remarks : '',
-                created_by: typeof l.created_by === 'string' ? l.created_by : '',
-              };
-            }
-            // fallback for non-object
-            return {
-            name: '', contact: '', address: '', email: '', gender: '', city: '', landmark: '', lead_type: '', source: '', category: '', pan_vat: '', company_name: '', branch: '', tentetive_visit_date: '', tentetive_purchase_date: '', division_id: undefined, subdivision_id: undefined, assign_to: null, created_at: '', updated_at: '', is_customer: false, remarks: '', created_by: ''
-            };
-          });
-          
-          setLeads(leadsFormData);
-        } catch (err) {
-          console.error('Error fetching leads:', err);
-          setError('Failed to load leads. Please try again.');
-        } finally {
-          setIsLoading(false);
-        }
-      }
-      fetchLeadsByType();
-    }, [selectedType]);
     
-    // Debug: Log when useEffect runs
-    console.log('useEffect triggered with selectedType:', selectedType);
-    
-    // Debug: Check what leads exist in database
-    if (selectedType === 'Raw Data') {
-              console.log('Raw Data selected, checking database...');
-        fetchLeads().then(() => {
-          // Debug: Check what lead types exist in database
-        }).catch(err => {
-        console.error('Error checking all leads:', err);
-      });
+    // Ensure filteredLeads is an array before mapping
+    if (!Array.isArray(filteredLeads)) {
+      filteredLeads = [];
     }
+    
+    // Transform GraphQL data to LeadForm format
+    const transformedLeads: LeadForm[] = filteredLeads.map((lead: any) => ({
+      lead_id: lead?.leadId || 0,
+      name: lead?.name || '',
+      contact: lead?.contact || '',
+      address: lead?.address || '',
+      email: lead?.email || '',
+      gender: lead?.gender || '',
+      city: lead?.city || '',
+      landmark: lead?.landmark || '',
+      lead_type: lead?.leadType || '',
+      source: lead?.source || '',
+      category: lead?.category || '',
+      pan_vat: lead?.panVat || '',
+      company_name: lead?.companyName || '',
+      branch: lead?.branch || '',
+      tentetive_visit_date: lead?.tentetiveVisitDate || '',
+      tentetive_purchase_date: lead?.tentetivePurchaseDate || '',
+      division_id: lead?.division?.divisionId,
+      subdivision_id: lead?.subdivision?.subdivisionId,
+      assign_to: lead?.assignTo,
+      created_at: lead?.createdAt || '',
+      updated_at: lead?.updatedAt || '',
+      is_customer: lead?.isCustomer || false,
+      remarks: lead?.remarks || '',
+      created_by: lead?.createdBy || '',
+    }));
+    
+    setLeads(transformedLeads);
+  }, [leadsData, userLeadsData, selectedType]);
+
+  // Process branch options from GraphQL data
+  const branchOptions = React.useMemo(() => {
+    if (!branches) return [];
+    return branches.map(branch => ({
+      value: branch.branchId?.toString() || branch.name,
+      label: branch.name
+    }));
+  }, [branches]);
 
   function handleAddLead(newLead: LeadForm) {
     const payload = {
-      ...newLead,
-      assign_to: newLead.assign_to && newLead.assign_to.trim() !== '' ? newLead.assign_to : null,
-      division_id: newLead.division_id ? Number(newLead.division_id) : undefined,
-      subdivision_id: newLead.subdivision_id ? Number(newLead.subdivision_id) : undefined,
+      name: newLead.name,
+      contact: newLead.contact,
+      address: newLead.address,
+      email: newLead.email,
+      gender: newLead.gender,
+      city: newLead.city,
+      landmark: newLead.landmark,
+      leadType: newLead.lead_type,
+      source: newLead.source,
+      category: newLead.category,
+      panVat: newLead.pan_vat,
+      companyName: newLead.company_name,
+      branch: newLead.branch,
+      tentetiveVisitDate: newLead.tentetive_visit_date,
+      tentetivePurchaseDate: newLead.tentetive_purchase_date,
+      divisionId: newLead.division_id ? Number(newLead.division_id) : undefined,
+      subdivisionId: newLead.subdivision_id ? Number(newLead.subdivision_id) : undefined,
+      assignTo: newLead.assign_to && newLead.assign_to.trim() !== '' ? newLead.assign_to : undefined,
+      isCustomer: newLead.is_customer,
+      remarks: newLead.remarks,
     };
-    addLead(payload)
-      .then(async () => {
-        const leadsData = await fetchLeads();
-        const leadsFormData: LeadForm[] = (leadsData as unknown[]).map((lead) => {
-          if (typeof lead === 'object' && lead !== null) {
-            const l = lead as Record<string, unknown>;
-            return {
-              name: typeof l.name === 'string' ? l.name : '',
-              contact: l.contact ? String(l.contact) : '',
-              address: typeof l.address === 'string' ? l.address : '',
-              email: typeof l.email === 'string' ? l.email : '',
-              gender: typeof l.gender === 'string' ? l.gender : '',
-              city: typeof l.city === 'string' ? l.city : '',
-              landmark: typeof l.landmark === 'string' ? l.landmark : '',
-              lead_type: typeof l.lead_type === 'string' ? l.lead_type : '',
-              source: typeof l.source === 'string' ? l.source : '',
-              category: typeof l.category === 'string' ? l.category : '',
-              pan_vat: typeof l.pan_vat === 'string' ? l.pan_vat : '',
-              company_name: typeof l.company_name === 'string' ? l.company_name : '',
-              branch: typeof l.branch === 'string' ? l.branch : '',
-              tentetive_visit_date: typeof l.tentetive_visit_date === 'string' ? l.tentetive_visit_date : '',
-              tentetive_purchase_date: typeof l.tentetive_purchase_date === 'string' ? l.tentetive_purchase_date : '',
-              division_id: typeof l.division_id === 'string' ? Number(l.division_id) : undefined,
-              subdivision_id: typeof l.subdivision_id === 'string' ? Number(l.subdivision_id) : undefined,
-              assign_to: typeof l.assign_to === 'string' ? l.assign_to : null,
-              created_at: typeof l.created_at === 'string' ? l.created_at : '',
-              updated_at: typeof l.updated_at === 'string' ? l.updated_at : '',
-              lead_id: typeof l.lead_id === 'number' ? l.lead_id : undefined,
-              is_customer: typeof l.is_customer === 'boolean' ? l.is_customer : false,
-              remarks: typeof l.remarks === 'string' ? l.remarks : '',
-              created_by: typeof l.created_by === 'string' ? l.created_by : '',
-            };
-          }
-          // fallback for non-object
-          return {
-            name: '', contact: '', address: '', email: '', gender: '', city: '', landmark: '', lead_type: '', source: '', category: '', pan_vat: '', company_name: '', branch: '', tentetive_visit_date: '', tentetive_purchase_date: '', division_id: undefined, subdivision_id: undefined, assign_to: null, created_at: '', updated_at: '', is_customer: false, remarks: '', created_by: ''
-          };
-        });
-        setLeads(leadsFormData);
+    
+    createLead({
+      variables: { input: payload }
+    })
+      .then(() => {
+        // Refetch leads data
+        refetchLeads();
         setPage(1);
         toast.success("Lead added successfully!");
       })
@@ -428,19 +281,12 @@ export default function LeadsPage() {
       });
   }
 
-  // Helper function to fetch a single lead by id based on type
+
+  // TODO: Replace with GraphQL-based lead detail fetching
   async function fetchLeadDetailsByType(id: number | string, type: string) {
-    if (type === 'Raw Data') {
-      return await fetchRawLeadById(id);
-    } else if (type === 'Complete') {
-      return await fetchCompletedLeadById(id);
-    } else if (type === 'After Visit') {
-      return await fetchAfterVisitLeadById(id);
-    } else if (type === 'Before Visit') {
-      return await fetchBeforeVisitLeadById(id);
-    } else {
-      return await fetchLeadById(Number(id)); // fallback
-    }
+    // For now, return the lead from the current leads state
+    const lead = leads.find(l => l.lead_id === Number(id));
+    return lead || null;
   }
 
   // Dynamically get all fields from LeadForm for table headers
@@ -471,7 +317,7 @@ export default function LeadsPage() {
     { key: "created_by", label: "Created By" },
   ], []);
 
-  // Key columns to show by default
+  
   const keyColumnKeys = React.useMemo<(keyof LeadForm)[]>(() => [
     "name", "contact", "email", "lead_type", "source", "is_customer"
   ], []);
@@ -485,10 +331,7 @@ export default function LeadsPage() {
     return leadFields.filter(field => keyColumnKeys.includes(field.key));
   }, [leadFields, showAllColumns, keyColumnKeys]);
 
-  // Debug logging
-
-
-  // Add state for modal position
+  
   const [modalPos, setModalPos] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
   const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
@@ -520,7 +363,7 @@ export default function LeadsPage() {
 
   const typeOptions = ["Raw Data", "Complete", "Before Visit", "After Visit"];
 
-  // Show loading state while initial data is loading
+ 
   if (isLoading) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-yellow-200 via-orange-100 to-yellow-50 flex items-center justify-center">
@@ -540,7 +383,7 @@ export default function LeadsPage() {
             </svg>
           </div>
           <h2 className="text-xl font-bold text-gray-900 mb-4">Error Loading Data</h2>
-          <p className="text-gray-600 mb-6">{error}</p>
+          <p className="text-gray-600 mb-6">{error instanceof Error ? error.message : String(error)}</p>
           <Button variant="primary" onClick={() => window.location.reload()}>
             Try Again
           </Button>
@@ -670,7 +513,7 @@ export default function LeadsPage() {
             };
             
             console.log('Creating lead:', leadData.name, 'with contact:', leadData.contact);
-            await addLead(leadData);
+            await createLead(leadData);
             successCount++;
           } catch (error) {
             console.error('Failed to create lead:', lead.name, error);
@@ -687,35 +530,8 @@ export default function LeadsPage() {
       }
       
       // Refresh leads list
-      const leadsData = await fetchLeadsByUser();
-      setLeads(
-        leadsData.map(l => ({
-          name: l.name || '',
-          contact: l.contact || '',
-          email: l.email || '',
-          gender: l.gender || '',
-          address: l.address || '',
-          city: l.city || '',
-          landmark: l.landmark || '',
-          lead_type: l.lead_type || '',
-          source: l.source || '',
-          category: l.category || '',
-          pan_vat: l.pan_vat || '',
-          company_name: l.company_name || '',
-          branch: l.branch || '',
-          tentetive_visit_date: l.tentetive_visit_date || '',
-          tentetive_purchase_date: l.tentetive_purchase_date || '',
-          division_id: l.division_id || undefined,
-          subdivision_id: l.subdivision_id || undefined,
-          assign_to: l.assign_to || '',
-          created_at: l.created_at || '',
-          updated_at: l.updated_at || '',
-          is_customer: l.is_customer || false,
-          remarks: l.remarks || '',
-          lead_id: l.lead_id || undefined,
-          created_by: l.created_by || '',
-        }))
-      );
+      refetchLeads();
+      toast.success('Leads imported and refreshed successfully!');
     } catch (err: unknown) {
       const errorMessage = err instanceof Error ? err.message : String(err);
       toast.error('Import failed: ' + errorMessage);
@@ -984,8 +800,8 @@ export default function LeadsPage() {
               value={leadsPerPage}
               onChange={e => {
                 setPage(1);
-                // @ts-expect-error: leadsPerPage is not typed on window, used for hot reload
-                window.leadsPerPage = Number(e.target.value); // for hot reload
+              
+                window.leadsPerPage = Number(e.target.value);
               }}
               style={{ minWidth: 60 }}
               disabled
@@ -1424,51 +1240,37 @@ export default function LeadsPage() {
                           console.log('division_id being sent:', editLead.division_id, typeof editLead.division_id);
                           console.log('editLead data being sent:', editLead);
                           const updatePayload = {
-                            ...editLead,
-                            division_id: editLead.division_id ? Number(editLead.division_id) : undefined,
-                            subdivision_id: editLead.subdivision_id ? Number(editLead.subdivision_id) : undefined,
+                            name: editLead.name,
+                            contact: editLead.contact,
+                            address: editLead.address,
+                            email: editLead.email,
+                            gender: editLead.gender,
+                            city: editLead.city,
+                            landmark: editLead.landmark,
+                            leadType: editLead.lead_type,
+                            source: editLead.source,
+                            category: editLead.category,
+                            panVat: editLead.pan_vat,
+                            companyName: editLead.company_name,
+                            branch: editLead.branch,
+                            tentetiveVisitDate: editLead.tentetive_visit_date,
+                            tentetivePurchaseDate: editLead.tentetive_purchase_date,
+                            divisionId: editLead.division_id ? Number(editLead.division_id) : undefined,
+                            subdivisionId: editLead.subdivision_id ? Number(editLead.subdivision_id) : undefined,
+                            assignTo: editLead.assign_to && editLead.assign_to.trim() !== '' ? editLead.assign_to : undefined,
+                            isCustomer: editLead.is_customer,
+                            remarks: editLead.remarks,
                           };
                           console.log('updatePayload being sent:', updatePayload);
-                          // updateLead expects division_id and subdivision_id as string in type, but backend expects string or null. mapLeadToBackend will handle null conversion.
                           try {
-                            await updateLead(updatePayload);
-                            const leadsData = await fetchLeads();
-                            const leadsFormData: LeadForm[] = (leadsData as unknown[]).map((lead) => {
-                              if (typeof lead === 'object' && lead !== null) {
-                                const l = lead as Record<string, unknown>;
-                                return {
-                                  name: typeof l.name === 'string' ? l.name : '',
-                                  contact: l.contact ? String(l.contact) : '',
-                                  address: typeof l.address === 'string' ? l.address : '',
-                                  email: typeof l.email === 'string' ? l.email : '',
-                                  gender: typeof l.gender === 'string' ? l.gender : '',
-                                  city: typeof l.city === 'string' ? l.city : '',
-                                  landmark: typeof l.landmark === 'string' ? l.landmark : '',
-                                  lead_type: typeof l.lead_type === 'string' ? l.lead_type : '',
-                                  source: typeof l.source === 'string' ? l.source : '',
-                                  category: typeof l.category === 'string' ? l.category : '',
-                                  pan_vat: typeof l.pan_vat === 'string' ? l.pan_vat : '',
-                                  company_name: typeof l.company_name === 'string' ? l.company_name : '',
-                                  branch: typeof l.branch === 'string' ? l.branch : '',
-                                  tentetive_visit_date: typeof l.tentetive_visit_date === 'string' ? l.tentetive_visit_date : '',
-                                  tentetive_purchase_date: typeof l.tentetive_purchase_date === 'string' ? l.tentetive_purchase_date : '',
-                                  division_id: typeof l.division_id === 'string' ? Number(l.division_id) : undefined,
-                                  subdivision_id: typeof l.subdivision_id === 'string' ? Number(l.subdivision_id) : undefined,
-                                  assign_to: typeof l.assign_to === 'string' ? l.assign_to : null,
-                                  created_at: typeof l.created_at === 'string' ? l.created_at : '',
-                                  updated_at: typeof l.updated_at === 'string' ? l.updated_at : '',
-                                  lead_id: typeof l.lead_id === 'number' ? l.lead_id : undefined,
-                                  is_customer: typeof l.is_customer === 'boolean' ? l.is_customer : false,
-                                  remarks: typeof l.remarks === 'string' ? l.remarks : '',
-                                  created_by: typeof l.created_by === 'string' ? l.created_by : '',
-                                };
+                            await updateLead({
+                              variables: { 
+                                id: editLead.lead_id!,
+                                input: updatePayload 
                               }
-                              // fallback for non-object
-                              return {
-                                name: '', contact: '', address: '', email: '', gender: '', city: '', landmark: '', lead_type: '', source: '', category: '', pan_vat: '', company_name: '', branch: '', tentetive_visit_date: '', tentetive_purchase_date: '', division_id: undefined, subdivision_id: undefined, assign_to: null, created_at: '', updated_at: '', is_customer: false, remarks: '', created_by: ''
-                              };
                             });
-                            setLeads(leadsFormData);
+                            // Refetch leads data
+                            refetchLeads();
                             setEditMode(false);
                             setSelectedLead(null);
                             setEditLead(null);
