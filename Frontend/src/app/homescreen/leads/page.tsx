@@ -233,7 +233,7 @@ export default function LeadsPage() {
   // Process branch options from GraphQL data
   const branchOptions = React.useMemo(() => {
     if (!branches) return [];
-    return branches.map(branch => ({
+    return branches.map((branch: any) => ({
       value: branch.branchId?.toString() || branch.name,
       label: branch.name
     }));
@@ -513,7 +513,9 @@ export default function LeadsPage() {
             };
             
             console.log('Creating lead:', leadData.name, 'with contact:', leadData.contact);
-            await createLead(leadData);
+            await createLead({
+              variables: { input: leadData }
+            });
             successCount++;
           } catch (error) {
             console.error('Failed to create lead:', lead.name, error);
@@ -598,7 +600,7 @@ export default function LeadsPage() {
     
     // First try to find by user_id (numeric)
     const numericId = typeof userId === 'string' ? parseInt(userId) : userId;
-    const userById = users.find(u => u.id === numericId);
+    const userById = users.find((u: any) => u.id === numericId);
     if (userById) return userById.name;
     
     // If not found by ID, check if created_by is already a name
@@ -731,7 +733,7 @@ export default function LeadsPage() {
                     id="filter-branch"
                     value={filters.branch}
                     onChange={e => setFilters(f => ({ ...f, branch: e.target.value }))}
-                    options={[{ value: '', label: 'All' }, ...branchOptions.map(branch => ({ value: branch.value, label: branch.label }))]}
+                    options={[{ value: '', label: 'All' }, ...branchOptions.map((branch: any) => ({ value: branch.value, label: branch.label }))]}
                     className="rounded-xl border border-yellow-200 shadow focus:ring-2 focus:ring-yellow-400 text-base px-4 py-2"
                   />
                   <Input label="Tentative Purchase Date" id="filter-tentativePurchase" type="date" value={filters.tentetive_purchase_date} onChange={e => setFilters(f => ({ ...f, tentetive_purchase_date: e.target.value }))} placeholder="YYYY-MM-DD" className="rounded-xl border border-yellow-200 shadow focus:ring-2 focus:ring-yellow-400 text-base px-4 py-2" />
@@ -800,8 +802,7 @@ export default function LeadsPage() {
               value={leadsPerPage}
               onChange={e => {
                 setPage(1);
-              
-                window.leadsPerPage = Number(e.target.value);
+                // Note: leadsPerPage is read-only for now
               }}
               style={{ minWidth: 60 }}
               disabled
@@ -901,8 +902,8 @@ export default function LeadsPage() {
                   onClick={async () => {
                     setLeadDetailsLoading(true);
                     try {
-                      const fullLead = await fetchLeadDetailsByType(lead.lead_id!, selectedType!);
-                      let leadObj;
+                      const fullLead = await fetchLeadDetailsByType(lead.lead_id!, selectedType || '');
+                      let leadObj: any;
                       if (fullLead && typeof fullLead === 'object') {
                         if ('data' in fullLead && fullLead.data && typeof fullLead.data === 'object') {
                           leadObj = fullLead.data;
@@ -917,22 +918,22 @@ export default function LeadsPage() {
                       setSelectedLead(leadObj as LeadForm);
                       const editLeadData = {
                         ...leadObj,
-                        division_id: leadObj.division_id && typeof leadObj.division_id === 'object' && 'id' in leadObj.division_id
+                        division_id: leadObj?.division_id && typeof leadObj.division_id === 'object' && 'id' in leadObj.division_id
                           ? (leadObj.division_id as { id: number }).id
-                          : typeof leadObj.division_id === 'number'
+                          : typeof leadObj?.division_id === 'number'
                             ? leadObj.division_id
-                            : typeof leadObj.division_id === 'string' && leadObj.division_id !== ''
+                            : typeof leadObj?.division_id === 'string' && leadObj.division_id !== ''
                               ? Number(leadObj.division_id)
                               : undefined,
-                        subdivision_id: leadObj.subdivision_id && typeof leadObj.subdivision_id === 'object' && 'id' in leadObj.subdivision_id
+                        subdivision_id: leadObj?.subdivision_id && typeof leadObj.subdivision_id === 'object' && 'id' in leadObj.subdivision_id
                           ? (leadObj.subdivision_id as { id: number }).id
-                          : typeof leadObj.subdivision_id === 'number'
+                          : typeof leadObj?.subdivision_id === 'number'
                             ? leadObj.subdivision_id
-                            : typeof leadObj.subdivision_id === 'string' && leadObj.subdivision_id !== ''
+                            : typeof leadObj?.subdivision_id === 'string' && leadObj.subdivision_id !== ''
                               ? Number(leadObj.subdivision_id)
                               : undefined,
-                        remarks: leadObj.remarks || '',
-                        created_by: leadObj.created_by || '',
+                        remarks: leadObj?.remarks || '',
+                        created_by: leadObj?.created_by || '',
                       };
                       setEditLead(editLeadData);
                     } catch {
@@ -1042,8 +1043,8 @@ export default function LeadsPage() {
                             className="border rounded px-2 py-1 text-black border-black"
                           >
                             <option value="">Select Division</option>
-                            {divisions.map(div => (
-                              <option key={div.division_id} value={div.division_id}>{div.division_name}</option>
+                            {divisions.map((div: any) => (
+                              <option key={div.divisionId} value={div.divisionId}>{div.name}</option>
                             ))}
                           </select>
                         </div>
