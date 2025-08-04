@@ -449,7 +449,7 @@ export default function LeadsPage() {
       console.log('Raw imported data sample:', leads[0]);
       // Try bulk import first, fallback to individual creation
       try {
-        const res = await fetch(getApiUrl('/api/services/importleads'), {
+        const res = await fetch(`${getApiUrl()}/api/services/importleads`, {
           method: 'POST',
           headers: { 
             'Content-Type': 'application/json',
@@ -559,7 +559,7 @@ export default function LeadsPage() {
 
     // Build query string
     const query = new URLSearchParams(filterParams).toString();
-    const url = getApiUrl(`/api/services/exportleads/${query ? `?${query}` : ''}`);
+    const url = `${getApiUrl()}/api/services/exportleads${query ? `?${query}` : ''}`;
 
     try {
       const token = localStorage.getItem('token');
